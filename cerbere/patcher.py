@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -196,13 +197,17 @@ def validate_diff(
 
 def _run_pytest(root: Path, timeout: int = 90) -> tuple[bool | None, str]:
     try:
+        # -B / PYTHONDONTWRITEBYTECODE : évite les .pyc périmés quand un patch
+        # réécrit un fichier dans la même seconde avec la même taille.
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q"],
+            [sys.executable, "-B", "-m", "pytest", "-q"],
             cwd=root,
             capture_output=True,
             text=True,
             timeout=timeout,
             check=False,
+            env=env,
         )
         lines = (proc.stdout + proc.stderr).strip().splitlines()
         summary = "\n".join(lines[-15:]) if lines else "(aucune sortie)"

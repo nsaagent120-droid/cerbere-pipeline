@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -132,13 +133,15 @@ def _dev(run: Run, llm_text: str | None) -> str:
 
 def _run_tests(root: Path) -> tuple[bool | None, str, str]:
     try:
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         proc = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q"],
+            [sys.executable, "-B", "-m", "pytest", "-q"],
             cwd=root,
             capture_output=True,
             text=True,
             timeout=90,
             check=False,
+            env=env,
         )
         output = (proc.stdout + proc.stderr).strip().splitlines()
         summary = "\n".join(output[-12:]) if output else "(aucune sortie)"

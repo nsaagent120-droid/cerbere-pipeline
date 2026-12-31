@@ -81,7 +81,8 @@ def available(config: dict[str, Any]) -> bool:
         return bool(os.environ.get(llm.get("token_env", "CERBERE_LLM_TOKEN")))
     if provider == "local":
         try:
-            resp = requests.get(f"{llm['local_url']}/api/tags", timeout=2)
+            local_url = llm.get("local_url", "http://localhost:11434").rstrip("/")
+            resp = requests.get(f"{local_url}/api/tags", timeout=2)
             return resp.ok
         except requests.RequestException:
             return False
@@ -99,7 +100,15 @@ def route_provider(
     configured = llm.get("provider", "offline")
     if configured == "api" and (sensitive or has_secrets):
         reason = "zone sensible ou secret détecté : envoi API externe bloqué"
-        local_cfg = {**config, "llm": {**llm, "provider": "local"}}
+        local_cfg = {
+            **config,
+            "llm": {
+                "local_url": "http://localhost:11434",
+                "local_model": "qwen2.5:7b",
+                **llm,
+                "provider": "local",
+            },
+        }
         if available(local_cfg):
             return {
                 "provider": "local",
@@ -141,8 +150,9 @@ def complete(
     safe_prompt = redact(user_prompt)
     try:
         if provider == "local":
+            local_url = llm.get("local_url", "http://localhost:11434").rstrip("/")
             resp = requests.post(
-                f"{llm['local_url']}/api/generate",
+                f"{local_url}/api/generate",
                 json={
                     "model": llm.get("local_model", "qwen2.5:7b"),
                     "system": system_prompt,

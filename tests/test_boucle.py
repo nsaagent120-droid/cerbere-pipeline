@@ -639,3 +639,21 @@ def test_patcher_rename_hunk_et_downgrade_llm_local(tmp_path: Path, monkeypatch)
     assert seen_providers == ["local"]
     assert prop["llm_meta"]["provider"] == "local"
     assert prop["llm_meta"]["downgraded"] is True
+
+
+def test_config_profil_fusionne_et_downgrade_sans_local_url(tmp_path: Path, monkeypatch):
+    """CERBERE_CONFIG fusionne par-dessus la base, et le downgrade API->offline
+    ne plante pas quand le profil ne définit pas local_url/local_model."""
+    _write_test_config(tmp_path)
+    (tmp_path / "config" / "profil.yaml").write_text(
+        "llm:\n  provider: api\n  api_url: https://example.invalid/v1\n  api_model: test-model\n  token_env: TEST_TOKEN\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("CERBERE_CONFIG", "config/profil.yaml")
+    monkeypatch.setattr(llm, "available", lambda cfg: False)
+    cfg = load_config(tmp_path)
+    assert cfg["llm"]["provider"] == "api"
+    assert cfg["gates"]["block_on_secrets"] is True  # base conservée
+    routed = llm.route_provider(cfg, sensitive=True)
+    assert routed["provider"] == "offline"
+    assert routed["downgraded"] is True
