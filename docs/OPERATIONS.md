@@ -74,3 +74,9 @@ cerbere sandbox exec dev -- run --until-gate # workspace monté en :rw (--userns
 - Les agents `workspace:ro` (`critic`, `reviewer`, `sast_secrets`, `sca_sbom`, `triage`) sont **toujours** montés en lecture seule (élévation `ro -> rw` refusée).
 - Les agents à approbation humaine (`dast`, `pentest`) sont refusés tant que `security.allow_active_tests`, `security.authorized_scope` et `cerbere approve <run>` ne sont pas tous réunis.
 - Les variables sensibles (`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `AWS_*`, `GITHUB_*`, `SSH_*`, etc.) ne sont jamais transmises au conteneur.
+
+## 9. Projet pilote & démo complète de bout en bout
+`examples/pilot_api/` fournit une mini API HTTP Python (`/health`, `/calc`). Pour rejouer tout le cycle (`init → branch → run NO-GO → patch → verify reopen → fix réel → patch → verify GO → pr-draft → verify-evidence → release v0.2.0 --tag → sandbox plan`) dans un dépôt Git temporaire isolé :
+```bash
+./scripts/run_pilot_demo.sh
+```

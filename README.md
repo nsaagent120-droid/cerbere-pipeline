@@ -28,6 +28,7 @@ cerbere sandbox plan critic -- status    # prévisualise la commande isolée (ro
 cerbere dashboard                        # tableau de bord web lecture seule (127.0.0.1:8787)
 ./scripts/tmux_session.sh                # salle de contrôle tmux (6 volets)
 ./scripts/run_sandbox.sh critic status   # exécution d'un agent en conteneur non-privilégié
+./scripts/run_pilot_demo.sh              # démo live complète (NO-GO -> reopen -> fix -> GO -> release)
 ```
 
 Tests : `pytest`

@@ -423,3 +423,43 @@ def test_sandbox_dry_run_journalise_et_cli(env: Path):
 
     assert cli.main(["--root", str(env), "sandbox", "plan", "critic", "--", "status"]) == 0
     assert cli.main(["--root", str(env), "sandbox", "plan", "pentest", "--", "status"]) == 2
+
+
+def test_pilot_api_cycle_complet_injection_puis_remediation(tmp_path: Path):
+    import shutil
+
+    src = root_dir() / "examples" / "pilot_api"
+    pilot = tmp_path / "pilot"
+    shutil.copytree(src, pilot)
+    _write_test_config(pilot)
+    _init_git(pilot)
+
+    # Injection runtime (aucun secret ni eval() stocké dans le dépôt)
+    fake_key = "sk-" + "p" * 24
+    app_py = pilot / "app.py"
+    clean_src = app_py.read_text(encoding="utf-8")
+    app_py.write_text(
+        clean_src + f'\nDEMO_KEY = "{fake_key}"\ndef bad(x): return eval(x)\n',
+        encoding="utf-8",
+    )
+
+    created = Run.create(pilot, "Durcir /calc")
+    res_nogo = orchestrator.run_to_gate(pilot, created.run_id)
+    assert res_nogo["decision"] == "NO-GO"
+
+    # Patch puis verify sans vrai correctif -> réouverture et NO-GO maintenu
+    orchestrator.patch(pilot, created.run_id)
+    res_reopen = orchestrator.verify(pilot, created.run_id)
+    assert res_reopen["decision"] == "NO-GO"
+    assert any(f["status"] == "open" for f in Run.load(pilot, created.run_id).data["findings"])
+
+    # Correction réelle -> patch -> verify -> GO -> release + manifest valide
+    app_py.write_text(clean_src, encoding="utf-8")
+    orchestrator.patch(pilot, created.run_id)
+    res_go = orchestrator.verify(pilot, created.run_id)
+    assert res_go["decision"] == "GO"
+
+    rel = release.create_release(pilot, created.run_id, "0.2.0", create_tag=True)
+    assert rel["ok"] is True
+    assert rel["tag"] == "v0.2.0"
+    assert audit.verify_manifest(Run.load(pilot, created.run_id))["ok"] is True

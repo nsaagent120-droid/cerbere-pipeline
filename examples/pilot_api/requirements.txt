@@ -1,0 +1,2 @@
+# Projet pilote exécuté en local par scripts/run_pilot_demo.sh
+pytest>=7.0
