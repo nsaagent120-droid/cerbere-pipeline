@@ -442,17 +442,25 @@ def cmd_argus(args, root) -> int:
         print(f"Mission : {result['mission']['id']}")
         return 0
 
+    if action == "deepen":
+        from .argus.engine import run_deep
+
+        result = run_deep(store, args.mission_id)
+        print(f"Iterations deep : {result['iterations']}")
+        print(f"Statut : {result['mission']['status']}")
+        print(f"Mission : {result['mission']['id']}")
+        return 0
+
     if action == "watch":
         from .argus.engine import watch_tick
 
-        if args.tick:
-            ids = [m["id"] for m in store.list_missions() if m["kind"] == "watch"]
-            if not ids:
-                print("Aucune mission watch. Créez-en une avec --deep? (non; use open puis edit mission.json)")
-                return 0
-            for mid in ids:
-                info = watch_tick(store, mid)
-                print(f"{mid}: ajoutés={info['added']} total={info['total']}")
+        ids = [m["id"] for m in store.list_missions() if m["kind"] == "watch"]
+        if not ids:
+            print("Aucune mission watch.")
+            return 0
+        for mid in ids:
+            info = watch_tick(store, mid)
+            print(f"{mid}: ajoutés={info['added']} total={info['total']}")
         return 0
 
     if action == "findings":
@@ -604,6 +612,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     arg_bridge = arg_sub.add_parser("bridge", help="transforme une mission avec synthèse en run CERBÈRE")
     arg_bridge.add_argument("mission_id")
+    arg_dee = arg_sub.add_parser("deepen", help="exécute la boucle deep (jusqu'à trouver)")
+    arg_dee.add_argument("mission_id")
 
     arg_findings = arg_sub.add_parser("findings", help="liste les findings d'une mission")
     arg_findings.add_argument("mission_id")

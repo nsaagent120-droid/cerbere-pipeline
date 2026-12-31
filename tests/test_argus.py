@@ -108,3 +108,17 @@ def test_argus_tui_launches(tmp_path):
 
     asyncio.run(run_test())
     assert True
+
+
+def test_run_deep_adds_sources(root):
+    _setup(root)
+    store = ArgusStore(root)
+    m = store.create_mission("Qu'est-ce que le carver pour données perdues?", project_id="default")
+    engine.execute_mission(store, m["id"])
+    before = len(store.items_for(m["id"]))
+    result = engine.run_deep(store, m["id"])
+    assert result["iterations"] >= 1
+    after = len(store.items_for(m["id"]))
+    assert after > before, "run_deep doit indexer de nouvelles sources via les requêtes de raffinement"
+    # synthesis doit exister
+    assert (store.mission_dir(m["id"]) / "synthesis.md").exists()
