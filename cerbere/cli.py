@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import audit, dashboard, git_ops, llm, orchestrator, release, scanners
+from . import audit, dashboard, git_ops, llm, orchestrator, release, sandbox, scanners
 from .config import load_agents, load_config, root_dir
 from .gates import evaluate
 from .state import Run, list_runs
@@ -300,6 +300,74 @@ def cmd_tmux(args, root: Path) -> int:
     return 0
 
 
+def cmd_sandbox(args, root: Path) -> int:
+    cfg = load_config(root)
+    action = args.sandbox_action
+    try:
+        if action == "status":
+            info = sandbox.status(root, cfg)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"Moteur        : {info['engine'] or 'non installé'} ({info['version'] or '-'})")
+                print(f"Image         : {info['image']} ({'présente' if info['image_present'] else 'absente'})")
+                print(f"Containerfile : {info['containerfile']} ({'ok' if info['containerfile_present'] else 'absent'})")
+                print(
+                    f"Limites       : net={info['default_network']} mem={info['memory']} "
+                    f"cpus={info['cpus']} pids={info['pids_limit']}"
+                )
+            return 0 if info["engine"] else 2
+
+        if action == "build":
+            res = sandbox.build_image(root, cfg, dry_run=args.dry_run, stream=not args.json)
+            if args.json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            elif res.get("dry_run"):
+                print(res["command_display"])
+            elif res["ok"]:
+                print(f"Image construite : {res['image']}")
+            else:
+                print(f"Échec build ({res.get('returncode')}) : {res.get('error') or res.get('stderr', '')}", file=sys.stderr)
+            return 0 if res["ok"] else 1
+
+        if action in {"plan", "exec"}:
+            agent_cmd = list(args.cmd or [])
+            if agent_cmd and agent_cmd[0] == "--":
+                agent_cmd = agent_cmd[1:]
+            if not agent_cmd:
+                agent_cmd = ["--help"]
+            run = Run.load(root, args.run) if args.run else None
+            is_dry = action == "plan" or getattr(args, "dry_run", False)
+            res = sandbox.run_in_sandbox(
+                root,
+                args.agent,
+                agent_cmd,
+                cfg,
+                run=run,
+                allow_network=args.allow_network,
+                custom_entrypoint=args.entrypoint,
+                mount_override=args.mount,
+                dry_run=is_dry,
+            )
+            if args.json:
+                print(json.dumps(res, ensure_ascii=False, indent=2))
+            elif is_dry:
+                print(f"Agent   : {res['policy']['agent']} (fs={res['policy']['mount_mode']}, net={res['policy']['network']})")
+                print(f"Command : {res['command_display']}")
+            else:
+                if res.get("stdout"):
+                    sys.stdout.write(res["stdout"])
+                if res.get("stderr"):
+                    sys.stderr.write(res["stderr"])
+                if res.get("error"):
+                    print(f"Erreur sandbox : {res['error']}", file=sys.stderr)
+            return 0 if res["ok"] else (res.get("returncode") or 1)
+    except sandbox.SandboxError as exc:
+        print(f"Sandbox refusé : {exc}", file=sys.stderr)
+        return 2
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="cerbere", description="CERBÈRE — pipeline DevSecOps en boucle")
     p.add_argument("--root", default=None, help="racine du projet (défaut : dossier du paquet)")
@@ -394,6 +462,31 @@ def build_parser() -> argparse.ArgumentParser:
 
     t = sub.add_parser("tmux", help="rappelle la commande de session tmux")
     t.add_argument("run", nargs="?")
+
+    sb = sub.add_parser("sandbox", help="gère l'isolation conteneurisée des agents (podman/docker)")
+    sb_sub = sb.add_subparsers(dest="sandbox_action", required=True)
+
+    sb_st = sb_sub.add_parser("status", help="affiche l'état du moteur de conteneur et de l'image")
+    sb_st.add_argument("--json", action="store_true")
+
+    sb_b = sb_sub.add_parser("build", help="construit l'image durcie depuis Containerfile")
+    sb_b.add_argument("--dry-run", action="store_true")
+    sb_b.add_argument("--json", action="store_true")
+
+    for act, desc in (
+        ("plan", "affiche la commande conteneurisée durcie sans l'exécuter"),
+        ("exec", "exécute une commande agent dans le sandbox conteneurisé"),
+    ):
+        sb_x = sb_sub.add_parser(act, help=desc)
+        sb_x.add_argument("agent", help="rôle agent (ex: critic, sast_secrets, dev, patch, orchestrator)")
+        sb_x.add_argument("--run", default=None, help="id du run pour journaliser et vérifier l'approbation")
+        sb_x.add_argument("--allow-network", action="store_true", help="autorise explicitement le réseau bridge")
+        sb_x.add_argument("--entrypoint", default=None, help="remplace l'entrypoint (ex: pytest)")
+        sb_x.add_argument("--mount", choices=["ro", "rw"], default=None, help="force le mode de montage (jamais ro->rw)")
+        if act == "exec":
+            sb_x.add_argument("--dry-run", action="store_true")
+        sb_x.add_argument("--json", action="store_true")
+        sb_x.add_argument("cmd", nargs=argparse.REMAINDER, help="commande après -- (défaut : --help)")
     return p
 
 
@@ -426,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
         "llm": cmd_llm,
         "dashboard": cmd_dashboard,
         "tmux": cmd_tmux,
+        "sandbox": cmd_sandbox,
     }
     try:
         return dispatch[args.command](args, root)

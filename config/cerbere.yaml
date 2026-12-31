@@ -56,3 +56,36 @@ security:
 dashboard:
   host: "127.0.0.1"
   port: 8787
+
+sandbox:
+  engine: "auto"                            # auto | podman | docker
+  image: "localhost/cerbere-sandbox:1.1"
+  containerfile: "Containerfile"
+  network: "none"                           # isolation réseau stricte par défaut (egress coupé)
+  memory: "512m"
+  cpus: "1.0"
+  pids_limit: 128
+  timeout: 120
+  build_timeout: 600
+  tmpfs_tmp_mb: 128
+  tmpfs_home_mb: 64
+  # Variables d'environnement de l'hôte strictement autorisées (whitelist)
+  env_allowlist:
+    - "LANG"
+    - "LC_ALL"
+  # Préfixes/noms toujours bloqués même s'ils étaient demandés explicitement
+  env_denylist_patterns:
+    - "TOKEN"
+    - "SECRET"
+    - "PASSWORD"
+    - "PASSWD"
+    - "KEY"
+    - "CREDENTIAL"
+    - "AWS_"
+    - "GCP_"
+    - "AZURE_"
+    - "GITHUB_"
+    - "GITLAB_"
+    - "SSH_"
+    - "DOCKER_"
+    - "PODMAN_"

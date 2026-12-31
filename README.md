@@ -22,8 +22,12 @@ cerbere gate                             # GO / NO-GO
 cerbere pr-draft                         # génère runs/<id>/pr_body.md
 cerbere verify-evidence                  # vérifie l'intégrité SHA-256 (manifest.json)
 cerbere release --version 1.2.0          # note de version + CHANGELOG (gate GO requis)
+cerbere sandbox status                   # vérifie podman/docker et l'image durcie
+cerbere sandbox build                    # construit localhost/cerbere-sandbox:1.1
+cerbere sandbox plan critic -- status    # prévisualise la commande isolée (ro, net=none)
 cerbere dashboard                        # tableau de bord web lecture seule (127.0.0.1:8787)
 ./scripts/tmux_session.sh                # salle de contrôle tmux (6 volets)
+./scripts/run_sandbox.sh critic status   # exécution d'un agent en conteneur non-privilégié
 ```
 
 Tests : `pytest`

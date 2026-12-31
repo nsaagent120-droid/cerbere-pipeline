@@ -61,3 +61,16 @@ Endpoints JSON lecture seule : `/api/runs`, `/api/runs/<id>`. Aucune action crit
 1. Activer la protection de branche sur `main` : PR obligatoire, check requis (`build-test-scan`), `CODEOWNERS` requis sur les zones sensibles.
 2. Chaque agent travaille sur `agent/<run_id>` et ouvre une PR à partir de `runs/<id>/pr_body.md`.
 3. Les rapports `semgrep.sarif` sont publiés en Security tab et `sbom.json` / `runs/` sont archivés en artefacts CI.
+
+## 8. Sandbox conteneurisé (`podman` / `docker`)
+Chaque agent peut être exécuté dans un conteneur non-privilégié durci (`Containerfile`, UID/GID `10001`, `--read-only`, `--cap-drop=ALL`, `--security-opt=no-new-privileges`, `--network=none`, limites CPU/RAM/PIDs, variables secrètes filtrées) :
+```bash
+cerbere sandbox status
+cerbere sandbox build
+cerbere sandbox plan critic -- status        # workspace monté en :ro, egress coupé
+cerbere sandbox exec dev -- run --until-gate # workspace monté en :rw (--userns=keep-id sur podman rootless)
+./scripts/run_sandbox.sh critic status
+```
+- Les agents `workspace:ro` (`critic`, `reviewer`, `sast_secrets`, `sca_sbom`, `triage`) sont **toujours** montés en lecture seule (élévation `ro -> rw` refusée).
+- Les agents à approbation humaine (`dast`, `pentest`) sont refusés tant que `security.allow_active_tests`, `security.authorized_scope` et `cerbere approve <run>` ne sont pas tous réunis.
+- Les variables sensibles (`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `AWS_*`, `GITHUB_*`, `SSH_*`, etc.) ne sont jamais transmises au conteneur.

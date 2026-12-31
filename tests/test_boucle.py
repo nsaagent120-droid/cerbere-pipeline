@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cerbere import audit, cli, dashboard, gates, git_ops, llm, orchestrator, release, scanners
+from cerbere import audit, cli, dashboard, gates, git_ops, llm, orchestrator, release, sandbox, scanners
 from cerbere.config import load_agents, load_config, root_dir
 from cerbere.state import Run
 
@@ -331,3 +331,95 @@ def test_release_semver_et_changelog_refuse_nogo(env: Path):
     assert "## [1.2.0]" in changelog
     assert "VULN-001" in changelog
     assert audit.verify_manifest(Run.load(env, run.run_id))["ok"] is True
+
+
+def test_sandbox_politique_moindre_privilege_et_flags_durcis(env: Path, monkeypatch):
+    monkeypatch.setenv("CERBERE_LLM_TOKEN", "secret-should-never-leak")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-secret")
+
+    cfg = load_config(env)
+    # Agent lecture seule : critic -> :ro, egress coupé, flags durcis, zéro fuite de secret
+    plan_ro = sandbox.build_run_command(env, "critic", ["status"], cfg, engine="/usr/bin/podman")
+    cmd_ro = plan_ro["command"]
+    assert plan_ro["policy"]["mount_mode"] == "ro"
+    assert plan_ro["policy"]["network"] == "none"
+    assert "--read-only" in cmd_ro
+    assert "--cap-drop=ALL" in cmd_ro
+    assert "--security-opt=no-new-privileges" in cmd_ro
+    assert "--network=none" in cmd_ro
+    assert f"{env.resolve()}:/workspace:ro" in cmd_ro
+    assert "--user=10001:10001" in cmd_ro
+    joined = plan_ro["command_display"]
+    assert "secret-should-never-leak" not in joined
+    assert "aws-secret" not in joined
+    assert "CERBERE_LLM_TOKEN" not in joined
+
+    # Élévation ro -> rw refusée
+    with pytest.raises(sandbox.SandboxError, match="Élévation de privilège"):
+        sandbox.build_run_command(
+            env, "critic", ["status"], cfg, engine="/usr/bin/podman", mount_override="rw"
+        )
+
+    # Agent écriture : dev -> :rw (autorisé)
+    plan_rw = sandbox.build_run_command(env, "dev", ["run", "--until-gate"], cfg, engine="/usr/bin/podman")
+    assert plan_rw["policy"]["mount_mode"] == "rw"
+    assert f"{env.resolve()}:/workspace:rw" in plan_rw["command"]
+
+
+def test_sandbox_refuse_secrets_et_montages_systeme_et_dast_sans_approbation(env: Path):
+    cfg = load_config(env)
+
+    # Injection directe d'une variable sensible refusée
+    with pytest.raises(sandbox.SandboxError, match="bloquée"):
+        sandbox.build_run_command(
+            env,
+            "dev",
+            ["status"],
+            cfg,
+            engine="/usr/bin/podman",
+            extra_env={"GITHUB_TOKEN": "ghp_secret"},
+        )
+
+    # Montage de / ou $HOME refusé
+    with pytest.raises(sandbox.SandboxError, match="Montage refusé"):
+        sandbox.build_run_command(Path("/"), "critic", ["status"], cfg, engine="/usr/bin/podman")
+    with pytest.raises(sandbox.SandboxError, match="Montage refusé"):
+        sandbox.build_run_command(Path.home(), "critic", ["status"], cfg, engine="/usr/bin/podman")
+
+    # DAST / Pentest strictement bloqués sans allow_active_tests + authorized_scope + approve
+    run = Run.create(env, "Audit staging")
+    with pytest.raises(sandbox.SandboxError, match="refusée"):
+        sandbox.build_run_command(env, "pentest", ["status"], cfg, engine="/usr/bin/podman", run=run)
+
+    _write_test_config(
+        env,
+        {"security": {"allow_active_tests": True, "authorized_scope": ["staging.example.test"]}},
+    )
+    cfg_ok = load_config(env)
+    with pytest.raises(sandbox.SandboxError, match="approbation humaine"):
+        sandbox.build_run_command(env, "dast", ["status"], cfg_ok, engine="/usr/bin/podman", run=run)
+
+    run.data["human_approved"] = True
+    plan_ok = sandbox.build_run_command(env, "dast", ["status"], cfg_ok, engine="/usr/bin/podman", run=run)
+    assert plan_ok["policy"]["allowed"] is True
+    assert plan_ok["policy"]["mount_mode"] == "ro"
+
+
+def test_sandbox_dry_run_journalise_et_cli(env: Path):
+    run = Run.create(env, "Test sandbox audit")
+    res = sandbox.run_in_sandbox(
+        env,
+        "sast_secrets",
+        ["scanners"],
+        load_config(env),
+        engine="/usr/bin/podman",
+        run=run,
+        dry_run=True,
+    )
+    assert res["ok"] is True
+    assert res["dry_run"] is True
+    events = (run.directory / "events.log").read_text(encoding="utf-8")
+    assert "[sandbox] sandbox dry-run agent=sast_secrets fs=ro net=none" in events
+
+    assert cli.main(["--root", str(env), "sandbox", "plan", "critic", "--", "status"]) == 0
+    assert cli.main(["--root", str(env), "sandbox", "plan", "pentest", "--", "status"]) == 2
