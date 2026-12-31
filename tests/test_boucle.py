@@ -53,15 +53,17 @@ def _init_git(root: Path) -> None:
 def test_redaction_et_detection_avec_lignes():
     fake_openai = "sk-" + "a" * 24
     fake_gh = "ghp_" + "b" * 24
-    text = f"ok line\ntoken = {fake_openai}\nGH = {fake_gh}\nplaceholder = [REDACTED]\n"
+    fake_nv = "nvapi-" + "c" * 32
+    text = f"ok line\ntoken = {fake_openai}\nGH = {fake_gh}\nNV = {fake_nv}\nplaceholder = [REDACTED]\n"
     assert llm.detect_secrets(text)
     detailed = llm.detect_secrets_with_lines(text)
-    assert len(detailed) >= 2
-    assert {d["line"] for d in detailed} == {2, 3}
-    assert {"openai_key", "github_token"}.issubset({d["pattern"] for d in detailed})
+    assert len(detailed) >= 3
+    assert {d["line"] for d in detailed} == {2, 3, 4}
+    assert {"openai_key", "github_token", "nvidia_api_key"}.issubset({d["pattern"] for d in detailed})
     for d in detailed:
         assert fake_openai not in d["snippet"]
         assert fake_gh not in d["snippet"]
+        assert fake_nv not in d["snippet"]
         assert "[REDACTED]" in d["snippet"]
 
 

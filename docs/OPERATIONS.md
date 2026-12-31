@@ -94,3 +94,37 @@ cerbere patch-llm <run> --diff-file fix.diff --apply
 cerbere verify <run>    # re-scan SAST/secrets requis pour ouvrir le gate
 ```
 Garde-fous actifs (`patch_guard` dans `config/cerbere.yaml`) : blocage du path traversal, des fichiers interdits (`.git/`, `runs/`, `.env`, `*.key`, `*.pem`), des patches binaires/symlinks, des secrets ajoutés, des zones sensibles sans `cerbere approve`, des diffs trop volumineux (`max_files: 5`, `max_changed_lines: 200`) et de l’application directe sur `main`/`master`.
+
+## 6. Test live avec l'API NVIDIA (optionnel)
+
+Une clé NVIDIA NIM (format `nvapi-...`) peut être utilisée via l'endpoint OpenAI-compatible.
+
+```bash
+export CERBERE_LLM_TOKEN="$(cat /chemin/vers/ta_cle.txt)"
+cp config/cerbere.nvidia.yaml config/cerbere.yaml
+python -m cerbere llm
+python -m cerbere new-run "Ma tâche"
+python -m cerbere run --until-gate
+# remettre offline après le test :
+git -C . checkout -- config/cerbere.yaml
+```
+
+Démo automatisée (ne modifie pas `config/cerbere.yaml`) :
+```bash
+./scripts/run_nvidia_live_demo.sh /chemin/vers/ta_cle.txt
+```
+
+Notes :
+- Le secret n'est jamais écrit dans le repo (utiliser une variable d'env ou un fichier hors repo).
+- Le provider `api` est automatiquement rétrogradé vers `local`/`offline` si la tâche est sensible ou si un secret est détecté (routage hybride).
+- Pour les modèles reasoning Nemotron, le profil NVIDIA désactive `enable_thinking` afin d'obtenir une réponse directe.
+
+## 7. MCP servers (outillage agent, optionnel)
+
+Des serveurs MCP de référence peuvent être installés pour des tests d'outillage :
+```bash
+mkdir -p ~/mcp-servers && cd ~/mcp-servers
+npm init -y
+npm install --save-dev @modelcontextprotocol/server-filesystem @modelcontextprotocol/server-memory @modelcontextprotocol/server-sequential-thinking
+ls node_modules/.bin/mcp-server-*
+```

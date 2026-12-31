@@ -17,6 +17,7 @@ SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("aws_key", re.compile(r"AKIA[0-9A-Z]{16}")),
     ("slack_token", re.compile(r"xox[baprs]-[0-9A-Za-z-]{16,}")),
     ("google_api_key", re.compile(r"AIza[0-9A-Za-z_-]{35}")),
+    ("nvidia_api_key", re.compile(r"nvapi-[A-Za-z0-9_-]{20,}")),
     ("private_key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     (
         "assignation_secrete",
@@ -157,20 +158,32 @@ def complete(
             token = os.environ.get(llm.get("token_env", "CERBERE_LLM_TOKEN"))
             if not token:
                 return None
+            payload: dict[str, Any] = {
+                "model": llm.get("api_model", "gpt-4o-mini"),
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": safe_prompt},
+                ],
+                "max_tokens": llm.get("max_tokens", 1024),
+                "temperature": llm.get("temperature", 0.2),
+            }
+            # Paramètres optionnels (ex: chat_template_kwargs pour NVIDIA nemotron)
+            for key in ("chat_template_kwargs", "extra_body", "top_p"):
+                if key in llm:
+                    payload[key] = llm[key]
             resp = requests.post(
                 f"{llm['api_url'].rstrip('/')}/chat/completions",
                 headers={"Authorization": f"Bearer {token}"},
-                json={
-                    "model": llm.get("api_model", "gpt-4o-mini"),
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": safe_prompt},
-                    ],
-                },
-                timeout=llm.get("timeout", 20),
+                json=payload,
+                timeout=llm.get("timeout", 60),
             )
             resp.raise_for_status()
-            return resp.json()["choices"][0]["message"]["content"]
+            msg = resp.json()["choices"][0]["message"]
+            content = msg.get("content")
+            if not content:
+                # Certains modèles reasoning renvoient la réponse dans reasoning_content
+                content = msg.get("reasoning_content")
+            return content
     except (requests.RequestException, KeyError, IndexError, ValueError):
         return None
     return None

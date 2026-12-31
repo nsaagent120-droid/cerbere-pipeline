@@ -1,0 +1,17 @@
+# Profil NVIDIA (API OpenAI-compatible). Aucun secret ici.
+# Usage:
+#   export CERBERE_LLM_TOKEN="$(cat /home/pentagone/file2_api.txt)"
+#   cp config/cerbere.nvidia.yaml config/cerbere.yaml   # ou fusionner le bloc llm:
+#   python -m cerbere llm
+# Le modèle nemotron-3.5-lightning est un modèle "reasoning": on désactive
+# le mode thinking pour obtenir une réponse directe dans `content`.
+llm:
+  provider: api
+  api_url: https://integrate.api.nvidia.com/v1
+  api_model: nvidia/nemotron-3.5-lightning-30b-a3b
+  token_env: CERBERE_LLM_TOKEN
+  timeout: 90
+  max_tokens: 1024
+  temperature: 0.2
+  chat_template_kwargs:
+    enable_thinking: false
