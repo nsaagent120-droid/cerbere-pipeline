@@ -81,3 +81,5 @@ python -m cerbere argus deepen <mission_id>
 ```
 
 Détails : `docs/OPERATIONS.md` section « ARGUS ».
+
+Note : si une mission a une synthèse, le moteur la transforme automatiquement en run CERbère (auto-bridge).

@@ -162,6 +162,8 @@ Composants (dossier `cerbere/argus/`) :
 - `agents.py` : planner, screener, analyst, threat_model, critic, synthesizer (LLM réel si dispo, gabarits offline sinon).
 - `engine.py` : boucles `research` (bornée) et `watch` (tick).
 - `bridge.py` : transforme une synthèse en run CERBÈRE.
+- **Auto-bridge** : quand `execute_mission` termine une mission avec synthèse, le run CERBÈRE est créé automatiquement et l'id est stocké dans la mission (`cerbere_run_id`).
+- Veille : `./scripts/argus_watch.sh` (tick unique pour les missions `watch`).
 - `tui.py` : HUD Textual (onglets missions).
 
 Légende des findings/items : `kind` = source|paper|advisory|vuln.

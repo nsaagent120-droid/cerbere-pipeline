@@ -19,6 +19,8 @@ from .collectors import search_all as search_all_fn
 from .config import load_argus_config
 from .store import ArgusStore, now
 
+from .bridge import bridge_mission
+
 
 def _queries_from_planner(store: ArgusStore, mission: dict[str, Any]) -> list[str]:
     text = agents.run_planner(store, mission)
@@ -77,6 +79,16 @@ def execute_mission(store: ArgusStore, mission_id: str) -> dict[str, Any]:
     mission["iteration"] = 1
     store.save_mission(mission)
     store.log(mission_id, "orchestrateur", f"mission terminée ({count} sources indexées)")
+
+    # Auto-bridge : la synthèse devient un run CERBÈRE (si synthèse générée)
+    try:
+        result = bridge_mission(store, mission_id)
+        mission["cerbere_run_id"] = result["run"].run_id
+        store.save_mission(mission)
+        store.log(mission_id, "bridge", f"run CERBère créé: {mission['cerbere_run_id']}")
+    except FileNotFoundError:
+        pass  # pas de synthèse encore (cas critique)
+
     return {"mission": store.load_mission(mission_id), "status": "done"}
 
 

@@ -122,3 +122,20 @@ def test_run_deep_adds_sources(root):
     assert after > before, "run_deep doit indexer de nouvelles sources via les requêtes de raffinement"
     # synthesis doit exister
     assert (store.mission_dir(m["id"]) / "synthesis.md").exists()
+
+
+def test_execute_mission_auto_bridge_crea_run(root):
+    """Après execute_mission, la mission doit avoir un cerbere_run_id
+    (bridge automatique) car la synthèse a été générée."""
+    _setup(root)
+    store = ArgusStore(root)
+    m = store.create_mission("Qu'est-ce que le carver pour données perdues?", project_id="default")
+    result = engine.execute_mission(store, m["id"])
+    assert result["status"] == "done"
+    # la mission doit référencer le run créé par le bridge
+    run_id = store.load_mission(m["id"])["cerbere_run_id"]
+    assert run_id
+    from cerbere.state import Run
+
+    run = Run.load(root, run_id)
+    assert (run.directory / "argus_synthesis.md").exists()
