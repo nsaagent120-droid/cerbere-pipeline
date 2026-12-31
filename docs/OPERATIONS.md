@@ -148,6 +148,12 @@ python -m cerbere argus step <mission_id>
 
 # Bridge : une mission avec synthèse devient un run CERBÈRE
 python -m cerbere argus bridge <mission_id>
+
+# Boucle deep ("jusqu'à trouver") sur une mission
+python -m cerbere argus deepen <mission_id>
+
+# Veille : tick unique sur toutes les missions watch
+python -m cerbere argus watch
 ```
 
 Composants (dossier `cerbere/argus/`) :

@@ -75,6 +75,9 @@ python -m cerbere argus step <mission_id>
 
 # Bridge : transforme une mission avec synthèse en run CERBÈRE
 python -m cerbere argus bridge <mission_id>
+
+# Loop "jusqu'à trouver" (deep)
+python -m cerbere argus deepen <mission_id>
 ```
 
 Détails : `docs/OPERATIONS.md` section « ARGUS ».
