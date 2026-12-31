@@ -20,6 +20,8 @@ cerbere run --until-gate                 # plan -> dev -> test -> critic -> revi
 cerbere status                           # état courant
 cerbere gate                             # GO / NO-GO
 cerbere pr-draft                         # génère runs/<id>/pr_body.md
+cerbere verify-evidence                  # vérifie l'intégrité SHA-256 (manifest.json)
+cerbere release --version 1.2.0          # note de version + CHANGELOG (gate GO requis)
 cerbere dashboard                        # tableau de bord web lecture seule (127.0.0.1:8787)
 ./scripts/tmux_session.sh                # salle de contrôle tmux (6 volets)
 ```

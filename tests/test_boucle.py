@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cerbere import cli, dashboard, gates, git_ops, llm, orchestrator, scanners
+from cerbere import audit, cli, dashboard, gates, git_ops, llm, orchestrator, release, scanners
 from cerbere.config import load_agents, load_config, root_dir
 from cerbere.state import Run
 
@@ -272,3 +272,62 @@ def test_cli_workflow_et_codes_retour(env: Path):
 def test_scanners_disponibles():
     found = scanners.available_scanners()
     assert {"gitleaks", "semgrep", "trivy", "syft", "osv-scanner", "ruff"}.issubset(found)
+
+
+def test_routage_hybride_bloque_api_sur_zone_sensible():
+    cfg = {
+        "llm": {
+            "provider": "api",
+            "api_model": "gpt-4o-mini",
+            "local_url": "http://127.0.0.1:9",  # injoignable -> repli offline
+            "local_model": "qwen2.5:7b",
+            "token_env": "CERBERE_LLM_TOKEN",
+        }
+    }
+    safe_route = llm.route_provider(cfg, sensitive=False, has_secrets=False)
+    assert safe_route["provider"] == "api"
+    assert safe_route["downgraded"] is False
+
+    blocked_route = llm.route_provider(cfg, sensitive=True, has_secrets=False)
+    assert blocked_route["provider"] in {"local", "offline"}
+    assert blocked_route["downgraded"] is True
+    assert llm.complete("sys", "user", cfg, allow_external=False) is None
+
+
+def test_manifest_integrite_et_detection_altération(env: Path):
+    created = Run.create(env, "Endpoint /health")
+    orchestrator.run_to_gate(env, created.run_id)
+    run = Run.load(env, created.run_id)
+
+    # Le gate génère automatiquement manifest.json
+    assert (run.directory / "manifest.json").is_file()
+    check_ok = audit.verify_manifest(run)
+    assert check_ok["ok"] is True
+    assert "plan.md" in check_ok["verified"]
+
+    # Altération silencieuse d'un artefact -> détectée !
+    (run.directory / "plan.md").write_text("# Plan falsifié\n", encoding="utf-8")
+    check_bad = audit.verify_manifest(run)
+    assert check_bad["ok"] is False
+    assert "plan.md" in check_bad["tampered"]
+
+
+def test_release_semver_et_changelog_refuse_nogo(env: Path):
+    created = Run.create(env, "Endpoint /health")
+    orchestrator.run_to_gate(env, created.run_id)
+    run = Run.load(env, created.run_id)
+
+    # NO-GO -> release refusée
+    run.add_finding("critical", "faille critique")
+    denied = release.create_release(env, run.run_id, "1.2.0")
+    assert denied["ok"] is False
+
+    # Remédiation vérifiée -> release acceptée + CHANGELOG + manifest à jour
+    orchestrator.patch(env, run.run_id)
+    orchestrator.verify(env, run.run_id)
+    res = release.create_release(env, run.run_id, "1.2.0")
+    assert res["ok"] is True
+    changelog = (env / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert "## [1.2.0]" in changelog
+    assert "VULN-001" in changelog
+    assert audit.verify_manifest(Run.load(env, run.run_id))["ok"] is True

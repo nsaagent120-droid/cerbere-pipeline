@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from . import git_ops, llm, scanners
+from . import audit, git_ops, llm, scanners
 from .config import load_agents, load_config
 from .gates import evaluate
 from .state import Run, now
@@ -264,6 +264,14 @@ def _execute_sast(run: Run, cfg: dict[str, Any]) -> tuple[list[dict[str, Any]], 
                     hits.append(item)
                     secret_patterns = sorted(set(secret_patterns) | {"gitleaks"})
 
+        sg = scanners.run_semgrep_offline(run.root, exclude_paths=excludes, timeout=timeout)
+        run.data["scanners"]["semgrep"] = {k: v for k, v in sg.items() if k != "findings"}
+        if sg.get("status") == "ok":
+            existing_fp = {h.get("fingerprint") for h in hits}
+            for item in sg.get("findings", []):
+                if item.get("fingerprint") not in existing_fp:
+                    hits.append(item)
+
     return hits, secret_patterns
 
 
@@ -308,6 +316,22 @@ def _sca(run: Run, llm_text: str | None) -> str:
         if trivy_res.get("status") == "ok":
             for item in trivy_res.get("findings", []):
                 sev = item.get("severity", "medium")
+                run.add_finding(
+                    sev,
+                    item["message"],
+                    source="sca_sbom",
+                    rule_id=item.get("rule_id", ""),
+                    file=item.get("file", ""),
+                    fingerprint=item.get("fingerprint", ""),
+                    cvss=SEVERITY_SCORE.get(sev),
+                    sla=_sla_for(sev, cfg),
+                )
+
+        osv_res = scanners.run_osv_offline(run.root, timeout=timeout)
+        run.data["scanners"]["osv-scanner"] = {k: v for k, v in osv_res.items() if k != "findings"}
+        if osv_res.get("status") == "ok":
+            for item in osv_res.get("findings", []):
+                sev = item.get("severity", "high")
                 run.add_finding(
                     sev,
                     item["message"],
@@ -401,7 +425,20 @@ def step(root: Path, run_id: str) -> dict[str, Any]:
     role = PIPELINE[cursor]
     filename, handler = HANDLERS[role]
     prompt = _prompt_for(role, run)
-    llm_text = llm.complete(agents.get(role, {}).get("system_prompt", ""), prompt, config)
+    routed = llm.route_provider(
+        config,
+        sensitive=bool(run.data.get("sensitive_paths")),
+        has_secrets=bool(run.data.get("secrets_detected")),
+    )
+    run.data["llm_meta"] = routed
+    if routed.get("downgraded"):
+        run.log(f"routage LLM : {routed['provider']} ({routed['reason']})", "llm")
+    llm_text = llm.complete(
+        agents.get(role, {}).get("system_prompt", ""),
+        prompt,
+        config,
+        allow_external=not routed.get("downgraded", False),
+    )
     content = handler(run, llm_text)
     run.write_artifact(filename, content)
     run.set_agent(role, filename, agents.get(role, {}).get("title", role))
@@ -414,6 +451,7 @@ def step(root: Path, run_id: str) -> dict[str, Any]:
         gate = evaluate(run, config)
         run.data["status"] = "done" if gate["decision"] == "GO" else "blocked"
         run.transition("gate", f"décision {gate['decision']}")
+        audit.write_manifest(run, gate)
         return {"run": run.data, **gate}
 
     return {"run": run.data, "decision": "PENDING", "blockers": [], "warnings": [], "next": PIPELINE[run.data["cursor"]]}
@@ -436,9 +474,11 @@ def resume(root: Path, run_id: str) -> dict[str, Any]:
     if gate["decision"] == "GO":
         run.data["status"] = "done"
         run.transition("gate", "reprise validée : GO")
+        audit.write_manifest(run, gate)
         return {"run": run.data, **gate}
     run.data["status"] = "blocked"
     run.transition("gate", "toujours bloqué")
+    audit.write_manifest(run, gate)
     return {"run": run.data, **gate}
 
 

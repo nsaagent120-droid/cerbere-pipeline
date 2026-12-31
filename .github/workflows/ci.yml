@@ -53,7 +53,7 @@ jobs:
       - name: SAST (Semgrep)
         run: |
           pip install "semgrep>=1.90"
-          semgrep --config p/python --metrics=off --error --sarif --output semgrep.sarif cerbere
+          semgrep --config p/python --config config/semgrep.yml --metrics=off --disable-version-check --error --sarif --output semgrep.sarif cerbere
 
       - name: Upload SARIF
         uses: github/codeql-action/upload-sarif@v3

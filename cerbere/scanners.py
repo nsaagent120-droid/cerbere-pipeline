@@ -356,6 +356,100 @@ def build_cyclonedx(components: list[dict[str, Any]], project_name: str = "cerbe
     }
 
 
+def run_semgrep_offline(root: Path, rules_path: Path | None = None, exclude_paths: list[str] | None = None, timeout: int = 30) -> dict[str, Any]:
+    """Lance Semgrep en mode strictement offline avec règles locales."""
+    binary = shutil.which("semgrep")
+    if not binary:
+        return {"tool": "semgrep", "status": "skipped", "detail": "non installé"}
+    cfg_file = rules_path or (root / "config" / "semgrep.yml")
+    if not cfg_file.is_file():
+        return {"tool": "semgrep", "status": "skipped", "detail": "règles locales config/semgrep.yml absentes"}
+    cmd = [binary, "--config", str(cfg_file), "--metrics=off", "--disable-version-check", "--json", "--quiet"]
+    for ex in exclude_paths or []:
+        cmd.extend(["--exclude", ex.rstrip("/")])
+    cmd.append(str(root))
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        json_start = proc.stdout.find("{")
+        if json_start == -1:
+            return {"tool": "semgrep", "status": "error", "detail": (proc.stderr or proc.stdout).strip()[:200]}
+        data = json.loads(proc.stdout[json_start:])
+        sev_map = {"ERROR": "high", "WARNING": "medium", "INFO": "low"}
+        findings: list[dict[str, Any]] = []
+        for item in data.get("results") or []:
+            extra = item.get("extra") or {}
+            sev = sev_map.get(str(extra.get("severity", "WARNING")).upper(), "medium")
+            path_str = item.get("path", "")
+            try:
+                rel = str(Path(path_str).resolve().relative_to(root.resolve()))
+            except ValueError:
+                rel = path_str
+            line = (item.get("start") or {}).get("line", 1)
+            rid = item.get("check_id", "semgrep.rule")
+            msg = extra.get("message", rid)
+            findings.append(
+                {
+                    "rule_id": rid,
+                    "severity": sev,
+                    "file": rel,
+                    "line": line,
+                    "message": f"Semgrep ({rid}) dans {rel}:{line} : {msg}",
+                    "fingerprint": _fingerprint("semgrep", rel, line, rid),
+                }
+            )
+        return {"tool": "semgrep", "status": "ok", "findings": findings}
+    except subprocess.TimeoutExpired:
+        return {"tool": "semgrep", "status": "skipped", "detail": f"timeout après {timeout}s"}
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        return {"tool": "semgrep", "status": "error", "detail": str(exc)[:200]}
+
+
+def run_osv_offline(root: Path, timeout: int = 30) -> dict[str, Any]:
+    """Lance osv-scanner uniquement s'il dispose déjà d'une base locale offline."""
+    binary = shutil.which("osv-scanner")
+    if not binary:
+        return {"tool": "osv-scanner", "status": "skipped", "detail": "non installé"}
+    try:
+        proc = subprocess.run(
+            [binary, "scan", "source", "--offline", "--format", "json", str(root)],
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if not proc.stdout.strip().startswith("{"):
+            detail = (proc.stderr or proc.stdout).strip()[:200]
+            return {"tool": "osv-scanner", "status": "skipped", "detail": detail or "base offline absente"}
+        data = json.loads(proc.stdout)
+        findings: list[dict[str, Any]] = []
+        for res in data.get("results") or []:
+            src = (res.get("source") or {}).get("path", "")
+            for pkg in res.get("packages") or []:
+                pkg_name = (pkg.get("package") or {}).get("name", "")
+                pkg_ver = (pkg.get("package") or {}).get("version", "")
+                for vuln in pkg.get("vulnerabilities") or []:
+                    vid = vuln.get("id", "OSV")
+                    findings.append(
+                        {
+                            "rule_id": vid,
+                            "severity": "high",
+                            "file": src,
+                            "line": None,
+                            "message": f"{vid} dans {pkg_name}@{pkg_ver}",
+                            "fingerprint": _fingerprint("osv", src, None, f"{vid}:{pkg_name}:{pkg_ver}"),
+                        }
+                    )
+        return {"tool": "osv-scanner", "status": "ok", "findings": findings}
+    except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as exc:
+        return {"tool": "osv-scanner", "status": "skipped", "detail": str(exc)[:200]}
+
+
 def run_gitleaks(root: Path, timeout: int = 30) -> dict[str, Any]:
     binary = shutil.which("gitleaks")
     if not binary:

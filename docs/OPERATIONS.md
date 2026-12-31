@@ -16,6 +16,8 @@ cerbere run --until-gate
 cerbere status
 cerbere gate
 cerbere pr-draft
+cerbere verify-evidence
+cerbere release --version 1.2.0 --tag
 ./scripts/tmux_session.sh
 ```
 Chaque étape écrit un artefact traçable dans `runs/<id>/` (avec sauvegarde atomique de `state.json` et journal horodaté `events.log`).

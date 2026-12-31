@@ -87,11 +87,54 @@ def available(config: dict[str, Any]) -> bool:
     return False
 
 
-def complete(system_prompt: str, user_prompt: str, config: dict[str, Any]) -> str | None:
+def route_provider(
+    config: dict[str, Any],
+    *,
+    sensitive: bool = False,
+    has_secrets: bool = False,
+) -> dict[str, Any]:
+    """Routage hybride : interdit l'envoi vers une API externe si la tâche est sensible."""
+    llm = config.get("llm", {})
+    configured = llm.get("provider", "offline")
+    if configured == "api" and (sensitive or has_secrets):
+        reason = "zone sensible ou secret détecté : envoi API externe bloqué"
+        local_cfg = {**config, "llm": {**llm, "provider": "local"}}
+        if available(local_cfg):
+            return {
+                "provider": "local",
+                "model": llm.get("local_model", "qwen2.5:7b"),
+                "downgraded": True,
+                "reason": reason,
+            }
+        return {
+            "provider": "offline",
+            "model": "deterministic-template",
+            "downgraded": True,
+            "reason": f"{reason} (Ollama indisponible -> offline)",
+        }
+
+    info = provider_info(config)
+    return {
+        "provider": info["provider"],
+        "model": info["model"],
+        "downgraded": False,
+        "reason": "",
+    }
+
+
+def complete(
+    system_prompt: str,
+    user_prompt: str,
+    config: dict[str, Any],
+    *,
+    allow_external: bool = True,
+) -> str | None:
     """Appelle le backend configuré. Retourne None si indisponible (fallback offline)."""
     llm = config.get("llm", {})
     provider = llm.get("provider", "offline")
     if provider == "offline":
+        return None
+    if provider == "api" and not allow_external:
         return None
 
     safe_prompt = redact(user_prompt)

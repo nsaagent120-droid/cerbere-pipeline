@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import dashboard, git_ops, llm, orchestrator, scanners
+from . import audit, dashboard, git_ops, llm, orchestrator, release, scanners
 from .config import load_agents, load_config, root_dir
 from .gates import evaluate
 from .state import Run, list_runs
@@ -205,6 +205,52 @@ def cmd_pr_draft(args, root: Path) -> int:
     return 0
 
 
+def cmd_release(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    try:
+        res = release.create_release(root, run.run_id, args.version, create_tag=args.tag)
+    except ValueError as exc:
+        print(f"Erreur : {exc}", file=sys.stderr)
+        return 1
+    if not res.get("ok"):
+        print(f"Erreur : {res.get('error')}", file=sys.stderr)
+        for b in res.get("blockers", []):
+            print(f"  BLOCKER : {b}", file=sys.stderr)
+        return 2
+    print(f"Release v{res['version']} créée :")
+    print(f"  Note      : {res['release_note']}")
+    print(f"  Changelog : {res['changelog']}")
+    print(f"  Manifest  : {res['manifest']}")
+    if res.get("tag"):
+        print(f"  Tag Git   : {res['tag']}")
+    return 0
+
+
+def cmd_manifest(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    gate = evaluate(run, load_config(root))
+    path = audit.write_manifest(run, gate)
+    print(f"Manifest écrit : {path} (gate: {gate['decision']})")
+    return 0
+
+
+def cmd_verify_evidence(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    res = audit.verify_manifest(run)
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    else:
+        print(f"Intégrité des preuves : {'OK' if res['ok'] else 'ÉCHEC'}")
+        print(f"  Vérifiés : {len(res['verified'])}")
+        for name in res["tampered"]:
+            print(f"  ALTÉRÉ   : {name}")
+        for name in res["missing"]:
+            print(f"  MANQUANT : {name}")
+        if res.get("error"):
+            print(f"  ERREUR   : {res['error']}")
+    return 0 if res["ok"] else 2
+
+
 def cmd_scope_check(args, root: Path) -> int:
     run = _resolve_run(root, args.run)
     res = orchestrator.check_active_test_scope(run, args.target, load_config(root))
@@ -320,6 +366,18 @@ def build_parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("pr-draft", help="génère runs/<id>/pr_body.md avec preuves")
     pr.add_argument("run", nargs="?")
 
+    rel = sub.add_parser("release", help="génère release_note.md et met à jour CHANGELOG.md (gate GO requis)")
+    rel.add_argument("run", nargs="?")
+    rel.add_argument("--version", required=True, help="version sémantique X.Y.Z")
+    rel.add_argument("--tag", action="store_true", help="crée un tag Git annoté vX.Y.Z")
+
+    mf = sub.add_parser("manifest", help="génère le manifest SHA-256 des artefacts")
+    mf.add_argument("run", nargs="?")
+
+    ve = sub.add_parser("verify-evidence", help="vérifie l'intégrité SHA-256 des preuves")
+    ve.add_argument("run", nargs="?")
+    ve.add_argument("--json", action="store_true")
+
     sc_chk = sub.add_parser("scope-check", help="vérifie si une cible DAST/pentest est autorisée")
     sc_chk.add_argument("run", nargs="?")
     sc_chk.add_argument("target")
@@ -359,6 +417,9 @@ def main(argv: list[str] | None = None) -> int:
         "approve": cmd_approve,
         "branch": cmd_branch,
         "pr-draft": cmd_pr_draft,
+        "release": cmd_release,
+        "manifest": cmd_manifest,
+        "verify-evidence": cmd_verify_evidence,
         "scope-check": cmd_scope_check,
         "scanners": cmd_scanners,
         "agents": cmd_agents,
