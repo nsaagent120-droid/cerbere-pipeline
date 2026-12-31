@@ -11,3 +11,17 @@ projects:
       - embedded
     stack: []
     description: "Projet générique de recherche (exemples: recovery, malware, RE, binaire, embarqué)"
+  sbom:
+    id: sbom
+    domain: "software supply chain security"
+    tags:
+      - sbom
+      - cyclonedx
+      - sca
+      - dependencies
+      - supply-chain
+      - vulnerability
+    stack:
+      - python
+      - cyclonedx-json
+    description: "Outil CLI de génération de SBOM CycloneDX et analyse des dépendances/vulnérabilités"

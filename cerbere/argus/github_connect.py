@@ -89,13 +89,19 @@ def extract_modules(paths: list[str]) -> list[dict[str, Any]]:
     return modules
 
 
-def import_repo(store: "ArgusStore", slug: str) -> dict[str, Any]:
-    """Crée des missions (un par module) pour le repo `slug` (owner/repo)."""
+def import_repo(store: "ArgusStore", slug: str, project_id: str = "default") -> dict[str, Any]:
+    """Crée des missions (une par module) pour le repo `slug` (owner/repo)."""
+    from .config import load_project_registry
+
     files = repo_files(slug)
     modules = extract_modules(files)
+    project = load_project_registry(store.root).get(project_id) or {}
+    tags = " ".join(str(t) for t in (project.get("tags") or [])[:4])
     created = []
     for mod in modules:
-        question = f"Améliorer le module {mod['path']} dans {slug}"
-        mission = store.create_mission(question, project_id="default", kind="research")
+        question = f"Améliorer le module {mod['path']} du dépôt {slug}"
+        if tags:
+            question += f" (contexte : {tags})"
+        mission = store.create_mission(question, project_id=project_id, kind="research")
         created.append({"module": mod["path"], "mission_id": mission["id"]})
     return {"repo": slug, "modules": modules, "missions": created}

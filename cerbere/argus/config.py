@@ -24,4 +24,6 @@ def load_project_registry(root: Path | None = None) -> dict[str, dict[str, Any]]
     path = base / "config" / "projects.yaml"
     if not path.exists():
         return {}
-    return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    # Le fichier a une racine `projects:` ; on retourne le mapping id -> projet.
+    return data.get("projects", data) if isinstance(data, dict) else {}

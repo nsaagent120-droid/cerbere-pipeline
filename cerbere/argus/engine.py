@@ -34,7 +34,7 @@ def execute_mission(store: ArgusStore, mission_id: str) -> dict[str, Any]:
     mission = store.load_mission(mission_id)
     if mission["status"] in {"done", "blocked", "paused"}:
         return {"mission": mission, "status": mission["status"], "note": "mission déjà terminale"}
-    cfg = load_argus_config()
+    cfg = load_argus_config(store.root)
     budget = cfg.get("budget", {})
     max_sources = int(budget.get("max_sources", 12))
 
@@ -98,7 +98,7 @@ def watch_tick(store: ArgusStore, mission_id: str) -> dict[str, Any]:
     if mission["kind"] != "watch":
         raise ValueError("watch_tick uniquement pour les missions kind=watch")
     before = len(store.items_for(mission_id))
-    cfg = load_argus_config()
+    cfg = load_argus_config(store.root)
 
     seen: set[str] = set()
     added = 0
@@ -134,7 +134,7 @@ def _refinement_queries(store: ArgusStore, mission: dict[str, Any]) -> list[str]
 def run_deep(store: ArgusStore, mission_id: str, max_refinements: int | None = None) -> dict[str, Any]:
     """Boucle 'jusqu'à trouver' : raffine avec de nouvelles requêtes jusqu'à
     max_refinements itérations ou qu'aucune nouvelle source ne soit trouvée."""
-    cfg = load_argus_config()
+    cfg = load_argus_config(store.root)
     budget = cfg.get("budget", {})
     max_ref = int(budget.get("max_query_refinements", max_refinements or 2))
 

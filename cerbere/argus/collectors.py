@@ -4,6 +4,7 @@ Chaque collecteur implémente `search(query, limit) -> list[dict]`.
 Champs attendus: id, kind (source|paper|advisory|vuln), title, url, source, published, content, relevance.
 
 Mode démo: un collecteur 'fixture' renvoie des sources statiques pour tester sans réseau.
+Les requêtes en langage naturel sont nettoyées (mots-clés) avant d'être envoyées aux API.
 """
 
 from __future__ import annotations
@@ -13,6 +14,43 @@ import re
 import urllib.parse
 import urllib.request
 from typing import Any
+
+STOPWORDS = {
+    # français
+    "les", "des", "une", "pour", "dans", "avec", "sur", "par", "pas", "que", "qui", "quoi",
+    "est", "sont", "être", "avoir", "mais", "donc", "car", "ces", "cet", "cette", "nous",
+    "vous", "ils", "elles", "comment", "pourquoi", "quand", "améliorer", "ameliorer",
+    "faire", "faut", "tout", "tous", "toute", "toutes", "plus", "moins", "sans", "aux",
+    "leur", "leurs", "notre", "nos", "vos", "son", "ses", "mon", "mes", "ton", "tes",
+    "entre", "comme", "aussi", "peut", "peu", "très", "tres", "bien", "bon", "bonne",
+    # anglais
+    "the", "and", "for", "with", "from", "that", "this", "these", "those", "into", "how",
+    "what", "why", "when", "where", "which", "who", "are", "was", "were", "will", "can",
+    "could", "should", "would", "about", "your", "our", "their", "best", "better", "tool",
+    "using", "use", "used", "via", "per", "than", "then", "also", "more", "most", "not",
+    "module", "modules", "depot", "dépôt", "contexte", "context", "project", "projet",
+    "ameliorer", "améliorer", "dans", "avec", "pour", "sur", "les", "des", "une", "du",
+    "dun", "dun", "this", "from", "achieve", "help", "make", "build", "best", "way",
+}
+
+
+def _tokens(text: str) -> list[str]:
+    """Tokenise en mots-clés (minuscules, sans ponctuation), dédupliqués."""
+    raw = re.findall(r"[a-zA-ZÀ-ÿ0-9]+", (text or "").lower())
+    out: list[str] = []
+    seen: set[str] = set()
+    for tok in raw:
+        if len(tok) < 3 or tok in STOPWORDS or tok in seen:
+            continue
+        seen.add(tok)
+        out.append(tok)
+    return out
+
+
+def clean_query(query: str, max_terms: int = 6) -> str:
+    """Transforme une question en mots-clés exploitables par les API."""
+    tokens = _tokens(query)
+    return " ".join(tokens[:max_terms])
 
 
 def _get_text(url: str, timeout: float = 6.0) -> str | None:
@@ -64,6 +102,36 @@ FIXTURE_SOURCES: list[dict[str, Any]] = [
         "content": "Le carving par signatures et patterns réduit le bruit sur les volumes fragmentés. Suggestion pour notre projet de recovery.",
         "relevance": 0.0,
     },
+    {
+        "id": "SRC-005",
+        "kind": "paper",
+        "title": "The State of SBOM Tools: A Comparative Analysis",
+        "url": "https://example.org/papers/sbom-tools",
+        "source": "arxiv",
+        "published": "2025-11-10",
+        "content": "Comparaison des outils SBOM, génération CycloneDX JSON, détection des dépendances et intégration CI/CD.",
+        "relevance": 0.0,
+    },
+    {
+        "id": "SRC-006",
+        "kind": "source",
+        "title": "CycloneDX specification 1.5 et bonnes pratiques SBOM",
+        "url": "https://cyclonedx.org/docs/1.5/json/",
+        "source": "spec",
+        "published": "2025-06-01",
+        "content": "Format CycloneDX JSON : métadonnées, composants, dépendances, vulnérabilités. Recommandations pour générer un SBOM fiable.",
+        "relevance": 0.0,
+    },
+    {
+        "id": "SRC-007",
+        "kind": "advisory",
+        "title": "OSV : vulnérabilités des composants SBOM et dépendances",
+        "url": "https://osv.dev/",
+        "source": "osv",
+        "published": "2025-09-15",
+        "content": "Corréler les composants d'un SBOM avec OSV pour identifier les vulnérabilités connues des dépendances.",
+        "relevance": 0.0,
+    },
 ]
 
 
@@ -71,11 +139,15 @@ class FixtureAdapter:
     id = "fixture"
 
     def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
-        q = query.lower()
+        terms = set(_tokens(query))
         out: list[dict[str, Any]] = []
         for item in FIXTURE_SOURCES:
-            if any(t in q for t in item["title"].lower().split()[:3]) or q in item["content"].lower():
-                out.append({**item, "relevance": 0.5})
+            haystack = set(_tokens(f"{item['title']} {item['content']} {item.get('source', '')}"))
+            overlap = terms & haystack
+            if overlap:
+                score = round(min(1.0, 0.35 + 0.15 * len(overlap)), 2)
+                out.append({**item, "relevance": score})
+        out.sort(key=lambda x: x.get("relevance", 0.0), reverse=True)
         return out[:limit]
 
 
@@ -83,8 +155,12 @@ class ArxivAdapter:
     id = "arxiv"
 
     def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
-        url = f"http://export.arxiv.org/api/query?search_query={urllib.parse.quote(query)}&max_results={limit}"
-        html = _get_text(url)
+        clean = clean_query(query) or query.strip()
+        if not clean:
+            return []
+        q = urllib.parse.quote_plus(clean)
+        url = f"https://export.arxiv.org/api/query?search_query=all:{q}&max_results={limit}"
+        html = _get_text(url, timeout=8.0)
         if not html:
             return []
         out: list[dict[str, Any]] = []
@@ -92,15 +168,22 @@ class ArxivAdapter:
             block = m.group(1)
             title_m = re.search(r"<title>(.*?)</title>", block, re.S)
             link_m = re.search(r"<link[^>]*href=\"(.*?)\"", block)
+            link = link_m.group(1) if link_m else ""
+            if not link:
+                continue
+            title = re.sub("<.*?>", "", title_m.group(1)) if title_m else "Paper arxiv"
+            summary_m = re.search(r"<summary>(.*?)</summary>", block, re.S)
+            raw_content = summary_m.group(1) if summary_m else block
+            content = re.sub(r"\s+", " ", re.sub(r"<.*?>", " ", raw_content)).strip()
             out.append(
                 {
-                    "id": link_m.group(1) if link_m else "arxiv?",
+                    "id": link,
                     "kind": "paper",
-                    "title": re.sub("<.*?>", "", title_m.group(1)) if title_m else "Paper arxiv",
-                    "url": link_m.group(1) if link_m else "",
+                    "title": re.sub(r"\s+", " ", title).strip(),
+                    "url": link,
                     "source": "arxiv",
-                    "published": "2026" if len(out) == 0 else None,
-                    "content": re.sub(r"\s+", " ", block)[:300],
+                    "published": None,
+                    "content": content[:300],
                     "relevance": 0.0,
                 }
             )
@@ -111,10 +194,12 @@ class OsvAdapter:
     id = "osv"
 
     def search(self, query: str, limit: int = 5) -> list[dict[str, Any]]:
-        import json
-        import urllib.request
-
-        payload = {"package": {"ecosystem": "unknown", "name": re.sub(r"\s+", "-", query)}}
+        tokens = _tokens(query)
+        if not tokens:
+            return []
+        # OSV attend un nom de paquet + écosystème ; on tente le premier mot-clé
+        # comme paquet PyPI (best-effort, silencieux en cas d'échec réseau).
+        payload = {"package": {"ecosystem": "PyPI", "name": tokens[0]}}
         req = urllib.request.Request(
             "https://api.osv.dev/v1/query",
             data=json.dumps(payload).encode(),
@@ -133,16 +218,14 @@ class OsvAdapter:
                     "id": v.get("id", "OSV-?"),
                     "kind": "advisory",
                     "title": v.get("summary", "Vuln OSV"),
-                    "url": v.get("html_url", ""),
+                    "url": v.get("html_url", "") or f"https://osv.dev/vulnerability/{v.get('id', '')}",
                     "source": "osv",
                     "published": None,
                     "content": json.dumps(v)[:500],
                     "relevance": 0.0,
                 }
             )
-        return out
-
-
+        return out[:limit]
 
 
 def active_adapters(config: dict[str, Any]) -> list[Any]:

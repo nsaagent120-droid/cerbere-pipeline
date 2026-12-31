@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from .. import llm
+from .collectors import clean_query, _tokens
 from .store import ArgusStore
 
 
@@ -29,7 +30,7 @@ def _call_llm(config: dict[str, Any], system_prompt: str, user_prompt: str) -> s
 
 def score_item(item: dict[str, Any], question: str, project: dict[str, Any] | None) -> float:
     """Score heuristique de pertinence: overlap mots-clés de la question avec titre/content + tags projet."""
-    q_terms = {t for t in question.lower().replace(":", " ").replace("?", " ").split() if len(t) > 3}
+    q_terms = set(_tokens(question))
     text = f"{item.get('title','')} {item.get('content','')} {item.get('source','')}"
     text_lower = text.lower()
     score = 0.0
@@ -46,18 +47,40 @@ def score_item(item: dict[str, Any], question: str, project: dict[str, Any] | No
 def project_of(store: ArgusStore, project_id: str) -> dict[str, Any] | None:
     from .config import load_project_registry
 
-    reg = load_project_registry()
+    reg = load_project_registry(store.root)
     return reg.get(project_id)
 
 
-def load_config_cache() -> dict[str, Any]:
+def load_config_cache(root: Any = None) -> dict[str, Any]:
     from .config import load_argus_config
 
-    return load_argus_config()
+    return load_argus_config(root)
+
+
+def _query_terms(question: str, project: dict[str, Any] | None, max_terms: int = 4) -> list[str]:
+    """Sélectionne les mots-clés : priorité aux termes de la question qui
+    recoupent les tags du projet, puis aux tags, puis au reste de la question."""
+    q_tokens = _tokens(question)
+    tags = [str(t).lower() for t in ((project or {}).get("tags") or [])]
+    overlap = [t for t in q_tokens if t in tags]
+    chosen: list[str] = []
+
+    def _add(term: str) -> None:
+        if term and term not in chosen and len(chosen) < max_terms:
+            chosen.append(term)
+
+    if overlap:
+        for t in overlap:
+            _add(t)
+        for t in tags:
+            _add(t)
+    for t in q_tokens:
+        _add(t)
+    return chosen
 
 
 def run_planner(store: ArgusStore, mission: dict[str, Any]) -> str:
-    config = load_config_cache()
+    config = load_config_cache(store.root)
     question = mission["question"]
     prompt = (
         f"Mission : {question}\n"
@@ -68,7 +91,16 @@ def run_planner(store: ArgusStore, mission: dict[str, Any]) -> str:
     text = _call_llm(config, sys_prompt, prompt)
     if text:
         return text.strip()
-    return "\n".join([question, question + " état de l'art", question + " CVE", question + " solutions"])
+    project = project_of(store, mission.get("project_id", "default"))
+    base = " ".join(_query_terms(question, project, max_terms=4)) or clean_query(question, max_terms=4) or question
+    return "\n".join(
+        [
+            base,
+            f"{base} solutions",
+            f"{base} vulnérabilités",
+            f"{base} CVE",
+        ]
+    )
 
 
 def run_screener(store: ArgusStore, mission: dict[str, Any]) -> list[dict[str, Any]]:
@@ -97,6 +129,7 @@ def run_analyst(store: ArgusStore, mission: dict[str, Any]) -> dict[str, dict[st
             "url": item.get("url", ""),
             "source": item.get("source", ""),
             "summary": summary,
+            "relevance": item.get("relevance", 0.0),
             "project_impact": "non évalué" if not project else f"domaine={project.get('domain','?')}",
         }
         store.add_finding(mission["id"], f)
@@ -125,7 +158,11 @@ def run_critic(store: ArgusStore, mission: dict[str, Any]) -> str:
 
 
 def run_synthesizer(store: ArgusStore, mission: dict[str, Any]) -> str:
-    findings = store.findings_for(mission["id"])
+    findings = sorted(
+        store.findings_for(mission["id"]),
+        key=lambda f: (float(f.get("relevance") or 0.0), str(f.get("id", ""))),
+        reverse=True,
+    )
     lines = [
         f"# Synthèse — {mission['question']}",
         "",
@@ -136,7 +173,10 @@ def run_synthesizer(store: ArgusStore, mission: dict[str, Any]) -> str:
         "",
     ]
     for f in findings:
-        lines.append(f"- [{f['id']}] {f['title']} ({f['kind']}) — {(f.get('summary') or '')[:120]}…")
+        rel = float(f.get("relevance") or 0.0)
+        lines.append(
+            f"- [{f['id']}] {f['title']} ({f['kind']}, pertinence={rel:.2f}) — {(f.get('summary') or '')[:120]}…"
+        )
     text = "\n".join([l for l in lines if l]) + "\n"
     store.write_synthesis(mission["id"], text)
     return text

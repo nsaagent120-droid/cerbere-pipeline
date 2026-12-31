@@ -78,8 +78,18 @@ python -m cerbere argus bridge <mission_id>
 
 # Loop "jusqu'à trouver" (deep)
 python -m cerbere argus deepen <mission_id>
+
+# Mission liée à un projet ARGUS + veille
+python -m cerbere argus open "Améliorer le SBOM CycloneDX" --project sbom
+python -m cerbere argus open "veille supply chain SBOM" --project sbom --watch
+python -m cerbere argus watch                 # tick de toutes les missions watch
+python -m cerbere argus watch --mission <id>  # tick d'une seule mission
+
+# Connecteur GitHub : une mission par module d'un dépôt
+python -m cerbere argus github list
+python -m cerbere argus github import nsaagent120-droid/sbom-tool --project sbom
 ```
 
 Détails : `docs/OPERATIONS.md` section « ARGUS ».
 
-Note : si une mission a une synthèse, le moteur la transforme automatiquement en run CERbère (auto-bridge).
+Note : si une mission a une synthèse, le moteur la transforme automatiquement en run CERBÈRE (auto-bridge).

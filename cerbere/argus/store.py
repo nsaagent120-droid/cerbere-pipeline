@@ -45,10 +45,11 @@ class ArgusStore:
 
     def _init_db(self) -> None:
         with self._connect() as conn:
+            self._migrate_items_schema(conn)
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS items (
-                    id TEXT PRIMARY KEY,
+                    id TEXT NOT NULL,
                     mission_id TEXT NOT NULL,
                     kind TEXT NOT NULL,
                     title TEXT NOT NULL,
@@ -58,8 +59,10 @@ class ArgusStore:
                     relevance REAL DEFAULT 0,
                     raw_path TEXT,
                     content TEXT,
-                    hash TEXT UNIQUE NOT NULL,
-                    created_at TEXT NOT NULL
+                    hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (mission_id, id),
+                    UNIQUE (mission_id, hash)
                 );
                 CREATE INDEX IF NOT EXISTS idx_items_mission ON items(mission_id);
                 CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
@@ -72,6 +75,47 @@ class ArgusStore:
                     source TEXT NOT NULL,
                     url TEXT NOT NULL
                 );
+                """
+            )
+
+    def _migrate_items_schema(self, conn: sqlite3.Connection) -> None:
+        """Migration : ancien schéma (id PRIMARY KEY, hash UNIQUE global) ->
+        clé composite (mission_id, id) pour partager une source entre missions."""
+        try:
+            rows = conn.execute("PRAGMA table_info(items)").fetchall()
+        except sqlite3.Error:
+            return
+        if not rows:
+            return
+        pk = [r["name"] for r in rows if r["pk"]]
+        if pk == ["id"]:
+            conn.executescript(
+                """
+                DROP INDEX IF EXISTS idx_items_mission;
+                ALTER TABLE items RENAME TO items_legacy;
+                CREATE TABLE items (
+                    id TEXT NOT NULL,
+                    mission_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    published TEXT,
+                    relevance REAL DEFAULT 0,
+                    raw_path TEXT,
+                    content TEXT,
+                    hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (mission_id, id),
+                    UNIQUE (mission_id, hash)
+                );
+                INSERT OR IGNORE INTO items
+                    (id, mission_id, kind, title, url, source, published, relevance,
+                     raw_path, content, hash, created_at)
+                    SELECT id, mission_id, kind, title, url, source, published, relevance,
+                           raw_path, content, hash, created_at
+                    FROM items_legacy;
+                DROP TABLE items_legacy;
                 """
             )
 
@@ -145,8 +189,8 @@ class ArgusStore:
         item_id = item.get("id") or f"SRC-{digest[:8]}"
         with self._connect() as conn:
             try:
-                conn.execute(
-                    """INSERT INTO items
+                cur = conn.execute(
+                    """INSERT OR IGNORE INTO items
                        (id, mission_id, kind, title, url, source, published, relevance,
                         raw_path, content, hash, created_at)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -157,6 +201,8 @@ class ArgusStore:
                         digest, now(),
                     ),
                 )
+                if cur.rowcount == 0:
+                    return False
                 conn.execute(
                     """INSERT INTO items_fts
                        (title, content, url, source, id, mission_id, kind)

@@ -419,7 +419,8 @@ def cmd_argus(args, root) -> int:
         return 0
 
     if action == "open":
-        mission = store.create_mission(args.question, project_id=args.project, kind="deep" if args.deep else "research")
+        kind = "watch" if args.watch else ("deep" if args.deep else "research")
+        mission = store.create_mission(args.question, project_id=args.project, kind=kind)
         print(f"Mission créée : {mission['id']}")
         return 0
 
@@ -454,7 +455,10 @@ def cmd_argus(args, root) -> int:
     if action == "watch":
         from .argus.engine import watch_tick
 
-        ids = [m["id"] for m in store.list_missions() if m["kind"] == "watch"]
+        if getattr(args, "mission", None):
+            ids = [args.mission]
+        else:
+            ids = [m["id"] for m in store.list_missions() if m["kind"] == "watch"]
         if not ids:
             print("Aucune mission watch.")
             return 0
@@ -478,7 +482,7 @@ def cmd_argus(args, root) -> int:
         # import <slug>
         slug = args.slug
         store2 = store  # même store
-        result = github_connect.import_repo(store2, slug)
+        result = github_connect.import_repo(store2, slug, project_id=args.project)
         print(f"Repo : {result['repo']}")
         for m in result["missions"]:
             print(f"Mission créée : {m['mission_id']} (module {m['module']})")
@@ -616,6 +620,7 @@ def build_parser() -> argparse.ArgumentParser:
     arg_open.add_argument("question")
     arg_open.add_argument("--project", default="default")
     arg_open.add_argument("--deep", action="store_true")
+    arg_open.add_argument("--watch", action="store_true", help="crée une mission de veille (watch)")
 
     arg_status = arg_sub.add_parser("status", help="affiche un onglet")
     arg_status.add_argument("mission_id")
@@ -640,6 +645,7 @@ def build_parser() -> argparse.ArgumentParser:
     gh_l = gh_sub.add_parser("list", help="liste les repos du compte")
     gi = gh_sub.add_parser("import", help="importe un repo (owner/repo) : crée des missions par module")
     gi.add_argument("slug")
+    gi.add_argument("--project", default="default", help="id projet ARGUS (config/projects.yaml)")
 
     sb = sub.add_parser("sandbox", help="gère l'isolation conteneurisée des agents (podman/docker)")
     sb_sub = sb.add_subparsers(dest="sandbox_action", required=True)

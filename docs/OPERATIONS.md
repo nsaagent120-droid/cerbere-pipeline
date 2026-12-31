@@ -137,8 +137,14 @@ ARGUS est la couche de veille/recherche intégrée au projet CERBÈRE (même CLI
 # Lister les onglets (missions)
 python -m cerbere argus tabs
 
-# Ouvrir une mission (question + projet)
+# Ouvrir une mission (question + projet ARGUS défini dans config/projects.yaml)
 python -m cerbere argus open "Qu'est-ce que le carver pour données perdues?"
+python -m cerbere argus open "Comment améliorer un outil SBOM CycloneDX ?" --project sbom
+python -m cerbere argus open "veille supply chain SBOM" --project sbom --watch
+
+# Connecteur GitHub : liste les dépôts du compte, importe un dépôt en missions par module
+python -m cerbere argus github list
+python -m cerbere argus github import nsaagent120-droid/sbom-tool --project sbom
 
 # Exécuter le moteur (planner -> collect -> screener -> analyst -> threat_model -> critic -> synthesizer)
 python -m cerbere argus step <mission_id>
@@ -152,15 +158,17 @@ python -m cerbere argus bridge <mission_id>
 # Boucle deep ("jusqu'à trouver") sur une mission
 python -m cerbere argus deepen <mission_id>
 
-# Veille : tick unique sur toutes les missions watch
+# Veille : tick unique sur toutes les missions watch (ou une seule)
 python -m cerbere argus watch
+python -m cerbere argus watch --mission <mission_id>
 ```
 
 Composants (dossier `cerbere/argus/`) :
-- `store.py` : persistance des missions (onglets), index SQLite FTS5 (sources/indexées, déduplication).
-- `collectors.py` : adaptateurs (fixture, arxiv, osv) ; config `collectors:` dans `config/argus.yaml`.
-- `agents.py` : planner, screener, analyst, threat_model, critic, synthesizer (LLM réel si dispo, gabarits offline sinon).
-- `engine.py` : boucles `research` (bornée) et `watch` (tick).
+- `store.py` : persistance des missions (onglets), index SQLite FTS5 ; déduplication par mission `(mission_id, source)` (une même source peut nourrir plusieurs onglets).
+- `collectors.py` : adaptateurs (fixture, arxiv, osv) ; nettoyage des questions en mots-clés avant requête API ; config `collectors:` dans `config/argus.yaml`.
+- `agents.py` : planner, screener, analyst, threat_model, critic, synthesizer (LLM réel si dispo, gabarits offline sinon) ; les requêtes du planner sont orientées par les tags du projet ARGUS.
+- `engine.py` : boucles `research` (bornée), `deep` et `watch` (tick).
+- `github_connect.py` : connecteur GitHub (`gh`) — `list`, `import <owner/repo> --project <id>` (missions par module, contexte projet).
 - `bridge.py` : transforme une synthèse en run CERBÈRE.
 - **Auto-bridge** : quand `execute_mission` termine une mission avec synthèse, le run CERBÈRE est créé automatiquement et l'id est stocké dans la mission (`cerbere_run_id`).
 - Veille : `./scripts/argus_watch.sh` (tick unique pour les missions `watch`).
