@@ -657,3 +657,25 @@ def test_config_profil_fusionne_et_downgrade_sans_local_url(tmp_path: Path, monk
     routed = llm.route_provider(cfg, sensitive=True)
     assert routed["provider"] == "offline"
     assert routed["downgraded"] is True
+
+
+def test_llm_texte_ne_corrompt_pas_les_artefacts_structures(env: Path, monkeypatch):
+    """Régression : une réponse LLM ne doit jamais écraser le SARIF, le SBOM
+    CycloneDX ni les résultats réels des tests."""
+    monkeypatch.setattr(llm, "complete", lambda *a, **kw: "TEXTE LLM LIBRE")
+    created = Run.create(env, "Ajouter /health")
+    orchestrator.run_to_gate(env, created.run_id)
+    run = Run.load(env, created.run_id)
+    d = run.directory
+
+    sarif = json.loads((d / "sast.sarif.json").read_text(encoding="utf-8"))
+    assert sarif["version"] == "2.1.0"
+    sbom = json.loads((d / "sbom.json").read_text(encoding="utf-8"))
+    assert sbom["bomFormat"] == "CycloneDX"
+    tests_md = (d / "tests.md").read_text(encoding="utf-8")
+    assert "# Résultats des tests" in tests_md
+    assert "Statut :" in tests_md
+    # Le texte LLM est conservé à côté, pas à la place des preuves
+    assert (d / "sast_llm.md").read_text(encoding="utf-8").strip() == "TEXTE LLM LIBRE"
+    assert (d / "sca_llm.md").read_text(encoding="utf-8").strip() == "TEXTE LLM LIBRE"
+    assert (d / "triage_llm.md").read_text(encoding="utf-8").strip() == "TEXTE LLM LIBRE"

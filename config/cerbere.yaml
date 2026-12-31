@@ -53,6 +53,9 @@ security:
     - ".github/"
     - "templates/"
 
+# Timeout (secondes) pour l'exécution des tests par l'orchestrateur / le patcher.
+tests_timeout: 300
+
 dashboard:
   host: "127.0.0.1"
   port: 8787

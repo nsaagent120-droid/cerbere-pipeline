@@ -195,7 +195,7 @@ def validate_diff(
     return {"ok": not errors, "errors": errors, "stats": {k: v for k, v in stats.items() if k != "added_lines"}}
 
 
-def _run_pytest(root: Path, timeout: int = 90) -> tuple[bool | None, str]:
+def _run_pytest(root: Path, timeout: int = 300) -> tuple[bool | None, str]:
     try:
         # -B / PYTHONDONTWRITEBYTECODE : évite les .pyc périmés quand un patch
         # réécrit un fichier dans la même seconde avec la même taille.

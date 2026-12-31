@@ -131,7 +131,7 @@ def _dev(run: Run, llm_text: str | None) -> str:
     )
 
 
-def _run_tests(root: Path) -> tuple[bool | None, str, str]:
+def _run_tests(root: Path, timeout: int = 300) -> tuple[bool | None, str, str]:
     try:
         env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
         proc = subprocess.run(
@@ -139,7 +139,7 @@ def _run_tests(root: Path) -> tuple[bool | None, str, str]:
             cwd=root,
             capture_output=True,
             text=True,
-            timeout=90,
+            timeout=timeout,
             check=False,
             env=env,
         )
@@ -154,23 +154,27 @@ def _run_tests(root: Path) -> tuple[bool | None, str, str]:
 
 
 def _test(run: Run, llm_text: str | None) -> str:
-    passed, summary, note = _run_tests(run.root)
+    cfg = load_config(run.root)
+    timeout = int(cfg.get("tests_timeout", 300))
+    passed, summary, note = _run_tests(run.root, timeout=timeout)
     run.data["tests_passed"] = passed
     run.save()
-    return llm_text or "\n".join(
-        [
-            "# Résultats des tests",
-            "",
-            f"- Statut : `{run.data['tests_passed']}`",
-            f"- Commande : `python -m pytest -q` ({note})",
-            "",
-            "```",
-            summary,
-            "```",
-            "",
-            "> En CI, les résultats réels font foi ; ce document est une preuve d'exécution horodatée.",
-        ]
-    )
+    lines = [
+        "# Résultats des tests",
+        "",
+        f"- Statut : `{run.data['tests_passed']}`",
+        f"- Commande : `python -m pytest -q` ({note})",
+        "",
+        "```",
+        summary,
+        "```",
+        "",
+        "> En CI, les résultats réels font foi ; ce document est une preuve d'exécution horodatée.",
+    ]
+    if llm_text:
+        # Le texte LLM ne remplace jamais la preuve d'exécution réelle.
+        lines.extend(["", "## Propositions de tests (LLM — non exécutées)", "", llm_text])
+    return "\n".join(lines)
 
 
 def _critic(run: Run, llm_text: str | None) -> str:
@@ -299,7 +303,10 @@ def _sast(run: Run, llm_text: str | None) -> str:
     sarif = scanners.build_sarif(hits, tool_name="cerbere.sast_secrets", tool_version=str(cfg.get("version", "1.1")))
     run.data["secrets_detected"] = secret_patterns
     run.save()
-    return llm_text or json.dumps(sarif, ensure_ascii=False, indent=2)
+    if llm_text:
+        run.write_artifact("sast_llm.md", llm_text)
+    # sast.sarif.json reste toujours un SARIF 2.1.0 structuré exploitable.
+    return json.dumps(sarif, ensure_ascii=False, indent=2)
 
 
 def _sca(run: Run, llm_text: str | None) -> str:
@@ -356,7 +363,10 @@ def _sca(run: Run, llm_text: str | None) -> str:
         }
 
     run.save()
-    return llm_text or json.dumps(bom, ensure_ascii=False, indent=2)
+    if llm_text:
+        run.write_artifact("sca_llm.md", llm_text)
+    # sbom.json reste toujours un CycloneDX JSON structuré exploitable.
+    return json.dumps(bom, ensure_ascii=False, indent=2)
 
 
 def _triage(run: Run, llm_text: str | None) -> str:
@@ -384,7 +394,9 @@ def _triage(run: Run, llm_text: str | None) -> str:
         f"- `{name}` : **{info.get('status')}**" + (f" ({info['detail']})" if info.get("detail") else "")
         for name, info in sorted(run.data.get("scanners", {}).items())
     ]
-    return llm_text or "\n".join(
+    if llm_text:
+        run.write_artifact("triage_llm.md", llm_text)
+    return "\n".join(
         [
             "# Triage / Risque",
             "",
@@ -517,7 +529,7 @@ def verify(root: Path, run_id: str) -> dict[str, Any]:
     cfg = load_config(root)
     run = Run.load(root, run_id)
 
-    passed, test_summary, test_note = _run_tests(root)
+    passed, test_summary, test_note = _run_tests(root, timeout=int(cfg.get("tests_timeout", 300)))
     run.data["tests_passed"] = passed
     run.write_artifact(
         "tests.md",
