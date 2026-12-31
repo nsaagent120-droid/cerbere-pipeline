@@ -73,9 +73,9 @@ def match_sensitive_paths(files: list[str], patterns: list[str]) -> list[str]:
     """Retourne les motifs sensibles réellement touchés par la liste de fichiers."""
     matched: set[str] = set()
     for rel in files:
-        norm = rel.replace("\\", "/").lstrip("./")
+        norm = rel.replace("\\", "/").removeprefix("./")
         for pat in patterns:
-            clean = pat.replace("\\", "/").lstrip("./")
+            clean = pat.replace("\\", "/").removeprefix("./")
             if clean.endswith("/"):
                 if norm.startswith(clean) or f"/{clean}" in f"/{norm}":
                     matched.add(clean)

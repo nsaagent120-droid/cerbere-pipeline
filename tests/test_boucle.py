@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cerbere import audit, cli, dashboard, gates, git_ops, llm, orchestrator, release, sandbox, scanners
+from cerbere import audit, cli, dashboard, gates, git_ops, llm, orchestrator, patcher, release, sandbox, scanners
 from cerbere.config import load_agents, load_config, root_dir
 from cerbere.state import Run
 
@@ -463,3 +463,177 @@ def test_pilot_api_cycle_complet_injection_puis_remediation(tmp_path: Path):
     assert rel["ok"] is True
     assert rel["tag"] == "v0.2.0"
     assert audit.verify_manifest(Run.load(pilot, created.run_id))["ok"] is True
+
+
+def test_patcher_extraction_et_validation_securite(env: Path):
+    fenced = "Voici le correctif :\n```diff\n--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-x = 1\n+x = 2\n```\n"
+    extracted = patcher.extract_unified_diff(fenced)
+    assert extracted.startswith("--- a/app.py")
+
+    cfg = load_config(env)
+    run = Run.create(env, "Test patch guard")
+
+    # Valide
+    assert patcher.validate_diff(extracted, cfg, run=run)["ok"] is True
+
+    # Path traversal
+    trav = "--- a/../evil.py\n+++ b/../evil.py\n@@ -1 +1 @@\n-a\n+b\n"
+    assert patcher.validate_diff(trav, cfg, run=run)["ok"] is False
+
+    # Fichier interdit .git/
+    git_diff = "--- a/.git/config\n+++ b/.git/config\n@@ -1 +1 @@\n-a\n+b\n"
+    assert patcher.validate_diff(git_diff, cfg, run=run)["ok"] is False
+
+    # Zone sensible sans approbation
+    sens = "--- a/auth/login.py\n+++ b/auth/login.py\n@@ -1 +1 @@\n-a\n+b\n"
+    assert patcher.validate_diff(sens, cfg, run=run)["ok"] is False
+    run.data["human_approved"] = True
+    assert patcher.validate_diff(sens, cfg, run=run)["ok"] is True
+
+    # Secret introduit dans une ligne ajoutée
+    bad_key = "sk-" + "m" * 24
+    sec_diff = f"--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-k = ''\n+k = '{bad_key}'\n"
+    res_sec = patcher.validate_diff(sec_diff, cfg, run=run)
+    assert res_sec["ok"] is False
+    assert any("Secret" in e for e in res_sec["errors"])
+
+    # Patch binaire
+    bin_diff = "--- a/bin.dat\n+++ b/bin.dat\nGIT binary patch\n"
+    assert patcher.validate_diff(bin_diff, cfg, run=run)["ok"] is False
+
+
+def test_patcher_branche_protegee_dryrun_apply_et_rollback(tmp_path: Path):
+    proj = tmp_path / "app"
+    _write_test_config(proj)
+    (proj / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+    (proj / "tests").mkdir()
+    (proj / "tests" / "test_calc.py").write_text(
+        "from calc import add\ndef test_add():\n    assert add(2, 3) == 5\n",
+        encoding="utf-8",
+    )
+    _init_git(proj)
+
+    run = Run.create(proj, "Corriger add()")
+    run.add_finding("high", "Erreur logique dans add()", file="calc.py")
+
+    good_diff = (
+        "--- a/calc.py\n"
+        "+++ b/calc.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        " def add(a, b):\n"
+        "-    return a - b\n"
+        "+    return a + b\n"
+    )
+    bad_diff = (
+        "--- a/calc.py\n"
+        "+++ b/calc.py\n"
+        "@@ -1,2 +1,2 @@\n"
+        " def add(a, b):\n"
+        "-    return a - b\n"
+        "+    return a * b\n"
+    )
+
+    # Refus d'appliquer sur main
+    blocked = patcher.apply_controlled_patch(proj, run.run_id, diff_text=good_diff, apply=True)
+    assert blocked["ok"] is False
+    assert blocked["stage"] == "branch"
+
+    # Passage sur branche agent/<run_id>
+    assert git_ops.create_agent_branch(proj, run.run_id, load_config(proj))["ok"] is True
+
+    # Dry-run : valide sans modifier calc.py
+    dry = patcher.apply_controlled_patch(proj, run.run_id, diff_text=good_diff, apply=False)
+    assert dry["ok"] is True
+    assert dry["dry_run"] is True
+    assert "a - b" in (proj / "calc.py").read_text(encoding="utf-8")
+
+    # Apply avec tests FAIL -> rollback automatique !
+    rb = patcher.apply_controlled_patch(proj, run.run_id, diff_text=bad_diff, apply=True)
+    assert rb["ok"] is False
+    assert rb["rolled_back"] is True
+    assert rb["tests_passed"] is False
+    assert "a - b" in (proj / "calc.py").read_text(encoding="utf-8")
+
+    # Apply avec tests PASS -> conservé, finding passé en patched (verify toujours requis)
+    ok_res = patcher.apply_controlled_patch(proj, run.run_id, diff_text=good_diff, apply=True)
+    assert ok_res["ok"] is True
+    assert ok_res["applied"] is True
+    assert ok_res["tests_passed"] is True
+    assert "a + b" in (proj / "calc.py").read_text(encoding="utf-8")
+    assert Run.load(proj, run.run_id).data["findings"][0]["status"] == "patched"
+
+
+def test_patcher_boucle_llm_mockee_et_cli(tmp_path: Path, monkeypatch):
+    proj = tmp_path / "llmproj"
+    _write_test_config(proj, {"llm": {"provider": "local", "local_url": "http://127.0.0.1:9"}})
+    (proj / "mod.py").write_text("VALUE = 1\n", encoding="utf-8")
+    _init_git(proj)
+
+    run = Run.create(proj, "Passer VALUE à 2")
+    assert git_ops.create_agent_branch(proj, run.run_id, load_config(proj))["ok"] is True
+
+    fake_response = "```diff\n--- a/mod.py\n+++ b/mod.py\n@@ -1 +1 @@\n-VALUE = 1\n+VALUE = 2\n```\n"
+    monkeypatch.setattr(llm, "complete", lambda *a, **kw: fake_response)
+
+    assert cli.main(["--root", str(proj), "patch-llm", run.run_id, "--files", "mod.py"]) == 0
+    assert (proj / "mod.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert cli.main(["--root", str(proj), "patch-llm", run.run_id, "--files", "mod.py", "--apply"]) == 0
+    assert (proj / "mod.py").read_text(encoding="utf-8") == "VALUE = 2\n"
+
+
+def test_patcher_rename_hunk_et_downgrade_llm_local(tmp_path: Path, monkeypatch):
+    proj = tmp_path / "hardening"
+    _write_test_config(
+        proj,
+        {
+            "llm": {
+                "provider": "api",
+                "api_url": "https://api.example.invalid/v1",
+                "local_url": "http://127.0.0.1:11434",
+            }
+        },
+    )
+    cfg = load_config(proj)
+    run = Run.create(proj, "Test hardening patch_guard")
+
+    # Rename vers un chemin interdit (.git/config) doit être refusé
+    rename_diff = (
+        "diff --git a/note.txt b/.git/config\n"
+        "similarity index 100%\n"
+        "rename from note.txt\n"
+        "rename to .git/config\n"
+    )
+    res_ren = patcher.validate_diff(rename_diff, cfg, run=run)
+    assert res_ren["ok"] is False
+    assert any("interdit" in e for e in res_ren["errors"])
+
+    # Ligne supprimée '--- foo' à l'intérieur d'un hunk ne doit pas être vue comme un fichier
+    hunk_diff = (
+        "--- a/doc.md\n"
+        "+++ b/doc.md\n"
+        "@@ -1,2 +1,1 @@\n"
+        "--- foo\n"
+        " keep\n"
+    )
+    res_hunk = patcher.validate_diff(hunk_diff, cfg, run=run)
+    assert res_hunk["ok"] is True
+    assert res_hunk["stats"]["files"] == ["doc.md"]
+    assert res_hunk["stats"]["removed_count"] == 1
+
+    # Downgrade api -> local sur zone sensible : llm.complete doit recevoir provider='local'
+    run.data["sensitive_paths"] = ["auth/"]
+    run.save()
+    monkeypatch.setattr(llm, "available", lambda c: c.get("llm", {}).get("provider") == "local")
+    seen_providers: list[str] = []
+
+    def fake_complete(_sys, _usr, c, allow_external=True):
+        seen_providers.append(c["llm"]["provider"])
+        assert allow_external is False
+        return "```diff\n--- a/auth/x.py\n+++ b/auth/x.py\n@@ -1 +1 @@\n-a = 1\n+a = 2\n```\n"
+
+    monkeypatch.setattr(llm, "complete", fake_complete)
+    prop = patcher.propose_diff_from_llm(proj, run, cfg)
+    assert prop["ok"] is True
+    assert seen_providers == ["local"]
+    assert prop["llm_meta"]["provider"] == "local"
+    assert prop["llm_meta"]["downgraded"] is True

@@ -92,16 +92,23 @@ if [[ "$RC" -ne 2 ]]; then
 fi
 
 echo
-echo "[6/9] Remédiation réelle du code (retrait secret + eval)"
-cp "$REPO_ROOT/examples/pilot_api/app.py" "$WORKDIR/app.py"
+echo "[6/9] Remédiation contrôlée via patch-llm (dry-run puis --apply + pytest auto)"
+python3 - "$WORKDIR/app.py" "$REPO_ROOT/examples/pilot_api/app.py" "$WORKDIR/fix.diff" <<'PY'
+import difflib, sys
+from pathlib import Path
+old = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines(keepends=True)
+new = Path(sys.argv[2]).read_text(encoding="utf-8").splitlines(keepends=True)
+diff = "".join(difflib.unified_diff(old, new, fromfile="a/app.py", tofile="b/app.py"))
+Path(sys.argv[3]).write_text(diff, encoding="utf-8")
+PY
+cerbere_cmd patch-llm "$RUN_ID" --diff-file "$WORKDIR/fix.diff"
+cerbere_cmd patch-llm "$RUN_ID" --diff-file "$WORKDIR/fix.diff" --apply
+rm -f "$WORKDIR/fix.diff"
 git -C "$WORKDIR" add app.py
-git -C "$WORKDIR" commit -m "fix: remove hardcoded secret and unsafe eval" >/dev/null
+git -C "$WORKDIR" commit -m "fix: remove hardcoded secret and unsafe eval via patch-llm" >/dev/null
 
 echo
-echo "[7/9] Nouveau cycle patch -> verify (attendu : GO)"
-set +e
-cerbere_cmd patch "$RUN_ID"
-set -e
+echo "[7/9] Vérification réelle post-patch (verify -> GO)"
 cerbere_cmd verify "$RUN_ID"
 
 echo

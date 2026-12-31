@@ -433,10 +433,14 @@ def step(root: Path, run_id: str) -> dict[str, Any]:
     run.data["llm_meta"] = routed
     if routed.get("downgraded"):
         run.log(f"routage LLM : {routed['provider']} ({routed['reason']})", "llm")
+    routed_config = {
+        **config,
+        "llm": {**config.get("llm", {}), "provider": routed["provider"]},
+    }
     llm_text = llm.complete(
         agents.get(role, {}).get("system_prompt", ""),
         prompt,
-        config,
+        routed_config,
         allow_external=not routed.get("downgraded", False),
     )
     content = handler(run, llm_text)

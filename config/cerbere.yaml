@@ -89,3 +89,14 @@ sandbox:
     - "SSH_"
     - "DOCKER_"
     - "PODMAN_"
+
+patch_guard:
+  max_files: 5
+  max_changed_lines: 200
+  block_protected_branches: true
+  auto_test: true
+  rollback_on_failure: true
+  forbidden_paths:
+    - ".git/"
+    - "runs/"
+    - ".env"

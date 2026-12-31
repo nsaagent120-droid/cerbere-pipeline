@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import audit, dashboard, git_ops, llm, orchestrator, release, sandbox, scanners
+from . import audit, dashboard, git_ops, llm, orchestrator, patcher, release, sandbox, scanners
 from .config import load_agents, load_config, root_dir
 from .gates import evaluate
 from .state import Run, list_runs
@@ -165,6 +165,37 @@ def cmd_patch(args, root: Path) -> int:
     print("Patch préparé.")
     _print_gate(result)
     return 0 if result["decision"] == "GO" else 2
+
+
+def cmd_patch_llm(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    diff_text = Path(args.diff_file).read_text(encoding="utf-8") if args.diff_file else None
+    res = patcher.apply_controlled_patch(
+        root,
+        run.run_id,
+        diff_text=diff_text,
+        target_files=args.files,
+        apply=args.apply,
+        allow_protected=args.allow_protected,
+        rollback_on_failure=False if args.no_rollback else None,
+    )
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+    elif res.get("ok"):
+        if res.get("dry_run"):
+            print(f"Diff validé en dry-run : {res['diff_path']} (ajoutez --apply pour appliquer)")
+        else:
+            print(f"Patch LLM appliqué : {res['diff_path']} (tests={res.get('tests_passed')})")
+            print("Exécutez `cerbere verify` pour re-scanner et évaluer le gate.")
+    else:
+        print(f"Patch LLM refusé ({res.get('stage', 'erreur')}) :", file=sys.stderr)
+        if res.get("error"):
+            print(f"  - {res['error']}", file=sys.stderr)
+        for err in res.get("errors", []):
+            print(f"  - {err}", file=sys.stderr)
+        if res.get("rolled_back"):
+            print("  - Rollback automatique effectué (tests en échec).", file=sys.stderr)
+    return 0 if res.get("ok") else 2
 
 
 def cmd_verify(args, root: Path) -> int:
@@ -422,6 +453,15 @@ def build_parser() -> argparse.ArgumentParser:
     pa = sub.add_parser("patch", help="prépare le correctif (vérification requise ensuite)")
     pa.add_argument("run", nargs="?")
 
+    pl = sub.add_parser("patch-llm", help="génère/valide et applique un diff contrôlé avec tests auto et rollback")
+    pl.add_argument("run", nargs="?")
+    pl.add_argument("--diff-file", default=None, help="fichier diff unifié externe (sinon demande au LLM)")
+    pl.add_argument("--files", nargs="*", default=None, help="fichiers cibles à inclure dans le prompt LLM")
+    pl.add_argument("--apply", action="store_true", help="applique réellement le diff (défaut : dry-run)")
+    pl.add_argument("--allow-protected", action="store_true", help="autorise l'application sur branche protégée")
+    pl.add_argument("--no-rollback", action="store_true", help="ne pas annuler le patch si pytest échoue")
+    pl.add_argument("--json", action="store_true")
+
     v = sub.add_parser("verify", help="re-exécute tests et scans pour vérifier les correctifs")
     v.add_argument("run", nargs="?")
 
@@ -506,6 +546,7 @@ def main(argv: list[str] | None = None) -> int:
         "finding": cmd_finding,
         "exception": cmd_exception,
         "patch": cmd_patch,
+        "patch-llm": cmd_patch_llm,
         "verify": cmd_verify,
         "approve": cmd_approve,
         "branch": cmd_branch,

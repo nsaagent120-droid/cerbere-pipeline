@@ -21,6 +21,7 @@ cerbere status                           # état courant
 cerbere gate                             # GO / NO-GO
 cerbere pr-draft                         # génère runs/<id>/pr_body.md
 cerbere verify-evidence                  # vérifie l'intégrité SHA-256 (manifest.json)
+cerbere patch-llm --diff-file fix.diff   # valide un diff unifié (dry-run; --apply pour appliquer + pytest/rollback)
 cerbere release --version 1.2.0          # note de version + CHANGELOG (gate GO requis)
 cerbere sandbox status                   # vérifie podman/docker et l'image durcie
 cerbere sandbox build                    # construit localhost/cerbere-sandbox:1.1

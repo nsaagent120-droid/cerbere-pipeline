@@ -80,3 +80,17 @@ cerbere sandbox exec dev -- run --until-gate # workspace monté en :rw (--userns
 ```bash
 ./scripts/run_pilot_demo.sh
 ```
+
+## 10. Boucle Dev/Patch LLM contrôlée (`patch-llm`)
+```bash
+# Dry-run depuis un diff proposé par le LLM (ollama ou API OpenAI-compatible)
+cerbere patch-llm <run> --files app.py
+
+# Ou depuis un fichier diff unifié existant
+cerbere patch-llm <run> --diff-file fix.diff
+
+# Application réelle sur branche agent/<run_id> avec pytest auto + rollback si échec
+cerbere patch-llm <run> --diff-file fix.diff --apply
+cerbere verify <run>    # re-scan SAST/secrets requis pour ouvrir le gate
+```
+Garde-fous actifs (`patch_guard` dans `config/cerbere.yaml`) : blocage du path traversal, des fichiers interdits (`.git/`, `runs/`, `.env`, `*.key`, `*.pem`), des patches binaires/symlinks, des secrets ajoutés, des zones sensibles sans `cerbere approve`, des diffs trop volumineux (`max_files: 5`, `max_changed_lines: 200`) et de l’application directe sur `main`/`master`.
