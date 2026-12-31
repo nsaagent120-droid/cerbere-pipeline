@@ -29,8 +29,8 @@ STOPWORDS = {
     "could", "should", "would", "about", "your", "our", "their", "best", "better", "tool",
     "using", "use", "used", "via", "per", "than", "then", "also", "more", "most", "not",
     "module", "modules", "depot", "dépôt", "contexte", "context", "project", "projet",
-    "ameliorer", "améliorer", "dans", "avec", "pour", "sur", "les", "des", "une", "du",
-    "dun", "dun", "this", "from", "achieve", "help", "make", "build", "best", "way",
+    "du",
+    "dun", "achieve", "help", "make", "build", "way",
 }
 
 

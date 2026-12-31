@@ -10,7 +10,19 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cerbere import audit, cli, dashboard, gates, git_ops, llm, orchestrator, patcher, release, sandbox, scanners
+from cerbere import (
+    audit,
+    cli,
+    dashboard,
+    gates,
+    git_ops,
+    llm,
+    orchestrator,
+    patcher,
+    release,
+    sandbox,
+    scanners,
+)
 from cerbere.config import load_agents, load_config, root_dir
 from cerbere.state import Run
 

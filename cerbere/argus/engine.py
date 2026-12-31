@@ -9,22 +9,19 @@ Budget: max_sources (items indexés) et max_iterations (boucles de deep).
 
 from __future__ import annotations
 
-import json
 import re
-from pathlib import Path
 from typing import Any
 
 from . import agents
+from .bridge import bridge_mission
 from .collectors import search_all as search_all_fn
 from .config import load_argus_config
 from .store import ArgusStore, now
 
-from .bridge import bridge_mission
-
 
 def _queries_from_planner(store: ArgusStore, mission: dict[str, Any]) -> list[str]:
     text = agents.run_planner(store, mission)
-    queries = [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith("-")]
+    queries = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith("-")]
     if not queries:
         queries = [mission["question"], mission["question"] + " solutions"]
     return queries
@@ -69,10 +66,10 @@ def execute_mission(store: ArgusStore, mission_id: str) -> dict[str, Any]:
     (store.mission_dir(mission_id) / "threat_model.md").write_text(tm, encoding="utf-8")
 
     # 6. critic
-    critic = agents.run_critic(store, mission)
+    agents.run_critic(store, mission)
 
     # 7. synthesizer
-    synth = agents.run_synthesizer(store, mission)
+    agents.run_synthesizer(store, mission)
 
     # 8. status final
     mission["status"] = "done"
@@ -97,7 +94,6 @@ def watch_tick(store: ArgusStore, mission_id: str) -> dict[str, Any]:
     mission = store.load_mission(mission_id)
     if mission["kind"] != "watch":
         raise ValueError("watch_tick uniquement pour les missions kind=watch")
-    before = len(store.items_for(mission_id))
     cfg = load_argus_config(store.root)
 
     seen: set[str] = set()
@@ -142,7 +138,6 @@ def run_deep(store: ArgusStore, mission_id: str, max_refinements: int | None = N
     iterations_done = 0
     while iterations_done < max_ref:
         queries = _refinement_queries(store, mission)
-        before = len(store.items_for(mission_id))
         cfg_coll = cfg
         seen: set[str] = set()
         added = 0

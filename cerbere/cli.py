@@ -402,8 +402,7 @@ def cmd_sandbox(args, root: Path) -> int:
 
 def cmd_argus(args, root) -> int:
     """Commandes de la couche ARGUS."""
-    from .argus import engine, bridge
-    from .argus.store import ArgusStore
+    from .argus import bridge, engine
 
     store = ArgusStore(root)
 
@@ -495,7 +494,8 @@ def cmd_argus(args, root) -> int:
         return 0
 
     if action == "tui":
-        import subprocess, sys
+        import subprocess
+        import sys
 
         cmd = [sys.executable, "-c", "from cerbere.argus.tui import ArgusApp; ArgusApp().run()"]
         return subprocess.call(cmd)
@@ -642,7 +642,7 @@ def build_parser() -> argparse.ArgumentParser:
     arg_github = arg_sub.add_parser("github", help="ARGUS - connecteur GitHub (lister/import)")
     gh_sub = arg_github.add_subparsers(dest="gh_action", required=True)
 
-    gh_l = gh_sub.add_parser("list", help="liste les repos du compte")
+    gh_sub.add_parser("list", help="liste les repos du compte")
     gi = gh_sub.add_parser("import", help="importe un repo (owner/repo) : crée des missions par module")
     gi.add_argument("slug")
     gi.add_argument("--project", default="default", help="id projet ARGUS (config/projects.yaml)")

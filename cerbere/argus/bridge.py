@@ -3,10 +3,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
-from ..config import root_dir
 from ..state import Run
 from .store import ArgusStore
 

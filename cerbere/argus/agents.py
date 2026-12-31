@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from .. import llm
-from .collectors import clean_query, _tokens
+from .collectors import _tokens, clean_query
 from .store import ArgusStore
 
 
@@ -177,6 +177,6 @@ def run_synthesizer(store: ArgusStore, mission: dict[str, Any]) -> str:
         lines.append(
             f"- [{f['id']}] {f['title']} ({f['kind']}, pertinence={rel:.2f}) — {(f.get('summary') or '')[:120]}…"
         )
-    text = "\n".join([l for l in lines if l]) + "\n"
+    text = "\n".join(line for line in lines if line) + "\n"
     store.write_synthesis(mission["id"], text)
     return text

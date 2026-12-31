@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
+from cerbere.argus import engine
 from cerbere.argus.config import root_dir
 from cerbere.argus.store import ArgusStore
-from cerbere.argus import engine
 
 
 @pytest.fixture()
@@ -17,8 +15,6 @@ def root(tmp_path):
 
 
 def _setup(root):
-    from cerbere.argus.config import load_argus_config, load_project_registry
-    from pathlib import Path
 
     base = root_dir()
     for name in ("cerbere.yaml", "argus.yaml", "projects.yaml"):

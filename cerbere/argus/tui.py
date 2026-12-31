@@ -16,10 +16,10 @@ from __future__ import annotations
 import datetime
 from pathlib import Path
 
-from textual.app import App
+from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.widgets import Static, Tabs
 from textual.containers import Horizontal
+from textual.widgets import Static, Tabs
 
 from ..config import root_dir
 from .store import ArgusStore
@@ -114,7 +114,7 @@ class ArgusApp(App):
             stats = store.stats()
             total_items = stats["items"]
             total_findings = stats["findings"]
-        now = datetime.datetime.now(datetime.timezone.utc).strftime("%H:%M:%S UTC")
+        now = datetime.datetime.now(datetime.UTC).strftime("%H:%M:%S UTC")
         text = (
             f"ARGUS // R&D RADAR | onglets: {len(self.tab_ids)} | "
             f"sources: {total_items} | findings: {total_findings} | [{now}] [LIVE]"
@@ -126,7 +126,6 @@ class ArgusApp(App):
         return Tabs(*ids) if ids else Tabs()
 
     def _main_container(self):
-        from textual.containers import Horizontal
 
         return Horizontal()
 

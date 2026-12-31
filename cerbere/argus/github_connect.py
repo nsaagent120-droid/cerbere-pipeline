@@ -37,7 +37,7 @@ def repo_files(slug: str) -> list[str]:
     proc = _run(["gh", "api", f"repos/{slug}/git/trees/HEAD?recursive=1", "--jq", ".tree[].path"])
     if not proc or proc.returncode != 0:
         return []
-    return [l.strip() for l in proc.stdout.splitlines() if l.strip()]
+    return [line.strip() for line in proc.stdout.splitlines() if line.strip()]
 
 
 MANIFEST_NAMES = {
@@ -89,7 +89,7 @@ def extract_modules(paths: list[str]) -> list[dict[str, Any]]:
     return modules
 
 
-def import_repo(store: "ArgusStore", slug: str, project_id: str = "default") -> dict[str, Any]:
+def import_repo(store: ArgusStore, slug: str, project_id: str = "default") -> dict[str, Any]:
     """Crée des missions (une par module) pour le repo `slug` (owner/repo)."""
     from .config import load_project_registry
 

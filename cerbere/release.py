@@ -50,7 +50,7 @@ def create_release(
         "",
         f"- Run CERBÈRE : `{run.run_id}`",
         f"- Tâche : {run.data['task']}",
-        f"- Gate : **GO**",
+        "- Gate : **GO**",
         f"- Branche : `{run.data.get('git_branch') or 'non définie'}`",
         f"- Commit : `{run.data.get('git_commit') or 'aucun'}`",
         f"- SBOM : `runs/{run.run_id}/sbom.json`",

@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tomllib
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -348,7 +348,7 @@ def build_cyclonedx(components: list[dict[str, Any]], project_name: str = "cerbe
         "serialNumber": f"urn:uuid:{uuid.uuid4()}",
         "version": 1,
         "metadata": {
-            "timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
             "tools": [{"vendor": "cerbere", "name": "cerbere.sca_sbom", "version": "1.1.0"}],
             "component": {"type": "application", "name": project_name},
         },
