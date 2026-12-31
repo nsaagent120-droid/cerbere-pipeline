@@ -1,0 +1,274 @@
+"""Tests complets de la boucle CERBÈRE (offline, déterministes, sans appel réseau)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+import yaml
+
+from cerbere import cli, dashboard, gates, git_ops, llm, orchestrator, scanners
+from cerbere.config import load_agents, load_config, root_dir
+from cerbere.state import Run
+
+
+def _write_test_config(root: Path, overrides: dict | None = None) -> None:
+    base = root_dir()
+    cfg = yaml.safe_load((base / "config" / "cerbere.yaml").read_text(encoding="utf-8"))
+    cfg.setdefault("security", {})["use_external_scanners"] = False
+    if overrides:
+        for k, v in overrides.items():
+            if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                cfg[k].update(v)
+            else:
+                cfg[k] = v
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    (root / "config" / "cerbere.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    (root / "config" / "agents.yaml").write_bytes((base / "config" / "agents.yaml").read_bytes())
+
+
+@pytest.fixture()
+def env(tmp_path: Path) -> Path:
+    root = tmp_path / "proj"
+    _write_test_config(root)
+    (root / "requirements.txt").write_text("PyYAML>=6.0\npytest>=7.0\n", encoding="utf-8")
+    (root / "package.json").write_text(
+        json.dumps({"dependencies": {"express": "^4.19.0"}}),
+        encoding="utf-8",
+    )
+    return root
+
+
+def _init_git(root: Path) -> None:
+    subprocess.run(["git", "init", "-b", "main"], cwd=root, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=root, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "test@localhost"], cwd=root, check=True, capture_output=True)
+    subprocess.run(["git", "add", "."], cwd=root, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=root, check=True, capture_output=True)
+
+
+def test_redaction_et_detection_avec_lignes():
+    fake_openai = "sk-" + "a" * 24
+    fake_gh = "ghp_" + "b" * 24
+    text = f"ok line\ntoken = {fake_openai}\nGH = {fake_gh}\nplaceholder = [REDACTED]\n"
+    assert llm.detect_secrets(text)
+    detailed = llm.detect_secrets_with_lines(text)
+    assert len(detailed) >= 2
+    assert {d["line"] for d in detailed} == {2, 3}
+    assert {"openai_key", "github_token"}.issubset({d["pattern"] for d in detailed})
+    for d in detailed:
+        assert fake_openai not in d["snippet"]
+        assert fake_gh not in d["snippet"]
+        assert "[REDACTED]" in d["snippet"]
+
+
+def test_agents_configures():
+    agents = load_agents(root_dir())
+    assert {"spec_planner", "critic", "sast_secrets", "patch"}.issubset(agents)
+    assert agents["pentest"]["human_approval"] is True
+    assert agents["dast"]["human_approval"] is True
+
+
+def test_boucle_complete_go_sarif_cyclonedx_sans_doublons(env: Path):
+    created = Run.create(env, "Ajouter un endpoint /health")
+    result = orchestrator.run_to_gate(env, created.run_id)
+    run = Run.load(env, created.run_id)
+
+    assert result["decision"] == "GO"
+    assert run.data["status"] == "done"
+    assert (run.directory / "plan.md").is_file()
+    assert (run.directory / "critic.md").is_file()
+
+    # Regression check : aucun doublon dans evidence même après ré-exécution d'un agent
+    run.set_agent("spec_planner", "plan.md", "re-run")
+    assert len(run.data["evidence"]) == len(set(run.data["evidence"]))
+
+    # Format SARIF 2.1.0 valide
+    sarif = json.loads((run.directory / "sast.sarif.json").read_text(encoding="utf-8"))
+    assert sarif["version"] == "2.1.0"
+    assert "$schema" in sarif
+    assert sarif["runs"][0]["tool"]["driver"]["name"] == "cerbere.sast_secrets"
+
+    # Format CycloneDX 1.5 valide (Python + Node)
+    sbom = json.loads((run.directory / "sbom.json").read_text(encoding="utf-8"))
+    assert sbom["bomFormat"] == "CycloneDX"
+    assert sbom["specVersion"] == "1.5"
+    names = {c["name"] for c in sbom["components"]}
+    assert {"PyYAML", "pytest", "express"}.issubset(names)
+
+
+def test_gate_bloque_patch_non_verifie_puis_verify_debloque(env: Path):
+    created = Run.create(env, "Ajouter /health")
+    orchestrator.run_to_gate(env, created.run_id)
+    run = Run.load(env, created.run_id)
+
+    run.add_objection("hypothèse non vérifiée", blocking=True, category="proof")
+    run.add_finding("critical", "injection SQL")
+    gate = gates.evaluate(run, load_config(env))
+    assert gate["decision"] == "NO-GO"
+    assert any("OBJ-" in b for b in gate["blockers"])
+    assert any("VULN-" in b for b in gate["blockers"])
+
+    # Patch seul ne doit PAS ouvrir le gate tant que verify n'a pas tourné
+    patched_res = orchestrator.patch(env, run.run_id)
+    assert patched_res["decision"] == "NO-GO"
+    assert any("Patch non vérifié" in b for b in patched_res["blockers"])
+
+    # Résolution de l'objection avec note traçable
+    run = Run.load(env, created.run_id)
+    blocking = next(o for o in run.data["objections"] if o["blocking"] and not o["resolved"])
+    run.resolve_objection(blocking["id"], note="test d'intégration ajouté")
+    assert gates.evaluate(run, load_config(env))["decision"] == "NO-GO"  # patch toujours non vérifié
+
+    # verify re-teste et re-scanne -> passe en verified -> GO
+    verified_res = orchestrator.verify(env, run.run_id)
+    assert verified_res["decision"] == "GO"
+    run = Run.load(env, created.run_id)
+    assert all(f["status"] == "verified" for f in run.data["findings"])
+    assert (run.directory / "verify.md").is_file()
+
+
+def test_verify_reouvre_finding_si_secret_encore_present(env: Path):
+    bad_key = "sk-" + "z" * 24
+    secret_file = env / "app.py"
+    secret_file.write_text(f'API_KEY = "{bad_key}"\n', encoding="utf-8")
+
+    created = Run.create(env, "Ajouter /health")
+    orchestrator.run_to_gate(env, created.run_id)
+    orchestrator.patch(env, created.run_id)
+
+    # verify détecte que le secret est TOUJOURS là -> réouvre le finding et reste NO-GO
+    res = orchestrator.verify(env, created.run_id)
+    assert res["decision"] == "NO-GO"
+    run = Run.load(env, created.run_id)
+    assert any(f["status"] == "open" for f in run.data["findings"])
+    # Vérifie que le secret brut ne fuit pas dans sast.sarif.json
+    sarif_raw = (run.directory / "sast.sarif.json").read_text(encoding="utf-8")
+    assert bad_key not in sarif_raw
+
+    # Une fois réellement supprimé -> patch -> verify -> GO
+    secret_file.write_text('API_KEY = ""\n', encoding="utf-8")
+    orchestrator.patch(env, created.run_id)
+    res2 = orchestrator.verify(env, created.run_id)
+    assert res2["decision"] == "GO"
+
+
+def test_sast_ast_detecte_motifs_dangereux(env: Path):
+    (env / "danger.py").write_text(
+        "import pickle, subprocess, yaml\n"
+        "def run(x):\n"
+        "    eval(x)\n"
+        "    pickle.loads(x)\n"
+        "    subprocess.run(x, shell=True)\n"
+        "    yaml.load(x)\n",
+        encoding="utf-8",
+    )
+    hits, _ = scanners.scan_workspace_local(env, [])
+    rule_ids = {h["rule_id"] for h in hits}
+    assert {"cerbere.py.eval", "cerbere.py.pickle", "cerbere.py.shell_true", "cerbere.py.yaml_load"}.issubset(rule_ids)
+
+
+def test_zone_sensible_detectee_via_git_diff(env: Path):
+    _init_git(env)
+    auth_dir = env / "auth"
+    auth_dir.mkdir()
+    (auth_dir / "login.py").write_text("def login(): return True\n", encoding="utf-8")
+
+    created = Run.create(env, "Petite amélioration utilitaire")  # aucun mot-clé sensible !
+    orchestrator.run_to_gate(env, created.run_id)
+    run = Run.load(env, created.run_id)
+    assert "auth/" in run.data["sensitive_paths"]
+    assert gates.evaluate(run, load_config(env))["decision"] == "NO-GO"
+
+    run.data["human_approved"] = True
+    run.save()
+    assert gates.evaluate(run, load_config(env))["decision"] == "GO"
+
+
+def test_exception_datee_valide_et_expiree(env: Path):
+    created = Run.create(env, "Ajouter /health")
+    orchestrator.run_to_gate(env, created.run_id)
+    run = Run.load(env, created.run_id)
+    finding = run.add_finding("high", "CVE-TEST-0001")
+
+    future = (date.today() + timedelta(days=10)).isoformat()
+    run.record_exception(finding["id"], "WAF en place", future)
+    gate = gates.evaluate(run, load_config(env))
+    assert gate["decision"] == "GO"
+    assert any("Exception active" in w for w in gate["warnings"])
+
+    # Simule une exception expirée
+    run.data["findings"][0]["exception"]["expires_at"] = "2020-01-01"
+    run.save()
+    gate_exp = gates.evaluate(run, load_config(env))
+    assert gate_exp["decision"] == "NO-GO"
+    assert any("expirée" in b for b in gate_exp["blockers"])
+
+
+def test_scope_check_dast_pentest(env: Path):
+    run = Run.create(env, "Audit staging")
+    # Par défaut : strictement refusé
+    res = orchestrator.check_active_test_scope(run, "https://staging.example.test", load_config(env))
+    assert res["authorized"] is False
+
+    _write_test_config(
+        env,
+        {"security": {"allow_active_tests": True, "authorized_scope": ["staging.example.test"]}},
+    )
+    # Sans approbation humaine : refusé
+    res2 = orchestrator.check_active_test_scope(run, "https://staging.example.test", load_config(env))
+    assert res2["authorized"] is False
+
+    # Avec approbation mais hors scope : refusé
+    run.data["human_approved"] = True
+    res3 = orchestrator.check_active_test_scope(run, "https://prod.example.com", load_config(env))
+    assert res3["authorized"] is False
+
+    # Toutes conditions réunies : autorisé
+    res4 = orchestrator.check_active_test_scope(run, "https://staging.example.test/api", load_config(env))
+    assert res4["authorized"] is True
+
+
+def test_git_branch_et_pr_draft(env: Path):
+    _init_git(env)
+    created = Run.create(env, "Nouvelle route metrics")
+    br = git_ops.create_agent_branch(env, created.run_id, load_config(env))
+    assert br["ok"] is True
+    assert br["branch"].startswith("agent/")
+
+    orchestrator.run_to_gate(env, created.run_id)
+    draft = orchestrator.generate_pr_draft(env, created.run_id)
+    body = Path(draft["path"]).read_text(encoding="utf-8")
+    assert "## Preuves d'exécution" in body
+    assert "## Gate CERBÈRE" in body
+
+
+def test_dashboard_html_echappe_xss(env: Path):
+    created = Run.create(env, "<script>alert(1)</script>")
+    orchestrator.run_to_gate(env, created.run_id)
+    index_html = dashboard.render_index(env).decode("utf-8")
+    assert "<script>alert(1)</script>" not in index_html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in index_html
+
+    detail_html = dashboard.render_run(env, created.run_id).decode("utf-8")
+    assert "Objections (Critic)" in detail_html
+
+
+def test_cli_workflow_et_codes_retour(env: Path):
+    assert cli.main(["--root", str(env), "init"]) == 0
+    assert cli.main(["--root", str(env), "new-run", "Tâche CLI"]) == 0
+    assert cli.main(["--root", str(env), "run", "--until-gate"]) == 0
+    assert cli.main(["--root", str(env), "gate", "--json"]) == 0
+    assert cli.main(["--root", str(env), "finding", "high", "Faille de test"]) == 0
+    assert cli.main(["--root", str(env), "gate"]) == 2
+    assert cli.main(["--root", str(env), "patch"]) == 2  # patch non vérifié -> NO-GO (exit 2)
+    assert cli.main(["--root", str(env), "verify"]) == 0  # vérifié -> GO (exit 0)
+    assert cli.main(["--root", str(env), "scanners", "--json"]) == 0
+
+
+def test_scanners_disponibles():
+    found = scanners.available_scanners()
+    assert {"gitleaks", "semgrep", "trivy", "syft", "osv-scanner", "ruff"}.issubset(found)

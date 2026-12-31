@@ -1,0 +1,6 @@
+* @maintainer
+/auth/ @maintainer @security-team
+/crypto/ @maintainer @security-team
+/payment/ @maintainer @security-team
+/infra/ @maintainer @security-team
+/.github/workflows/ @maintainer @security-team

@@ -1,0 +1,87 @@
+name: CERBÈRE CI Gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"   # veille hebdomadaire
+
+concurrency:
+  group: cerbere-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  build-test-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Installer les dépendances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Lint (Ruff)
+        run: ruff check cerbere tests
+
+      - name: Tests unitaires
+        run: pytest -q
+
+      - name: Smoke check orchestrateur CERBÈRE
+        run: |
+          python -m cerbere init
+          python -m cerbere scanners
+          python -m cerbere new-run "CI smoke check"
+          python -m cerbere run --until-gate
+
+      - name: Scan de secrets (Gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: SAST (Semgrep)
+        run: |
+          pip install "semgrep>=1.90"
+          semgrep --config p/python --metrics=off --error --sarif --output semgrep.sarif cerbere
+
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: semgrep.sarif
+
+      - name: SCA / CVE (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+          ignore-unfixed: true
+
+      - name: SBOM CycloneDX (Syft action)
+        uses: anchore/sbom-action@v0
+        with:
+          format: cyclonedx-json
+          output-file: sbom.json
+
+      - name: Archiver les preuves
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cerbere-evidence-${{ github.run_id }}
+          path: |
+            semgrep.sarif
+            sbom.json
+            runs/
+          if-no-files-found: warn

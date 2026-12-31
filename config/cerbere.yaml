@@ -1,0 +1,58 @@
+project: cerbere
+version: "1.1"
+
+llm:
+  provider: offline          # offline | local | api
+  local_url: http://localhost:11434
+  local_model: qwen2.5:7b
+  api_url: https://api.openai.com/v1
+  api_model: gpt-4o-mini
+  token_env: CERBERE_LLM_TOKEN
+  timeout: 20
+
+gates:
+  block_on_secrets: true
+  block_on_blocking_objection: true
+  block_on_critical_finding: true
+  block_on_high_finding: true
+  block_on_medium_finding: false
+  block_on_unverified_patch: true
+  block_on_test_failure: true
+  block_on_sensitive_without_approval: true
+  sensitive_paths:
+    - "auth/"
+    - "crypto/"
+    - "payment/"
+    - "infra/"
+    - ".github/workflows/"
+
+sla:
+  critical: "24–72 h"
+  high: "1 semaine"
+  medium: "1 mois"
+  low: "au fil"
+
+git:
+  branch_prefix: "agent/"
+  base_branch: "main"
+  protected_branches:
+    - "main"
+    - "master"
+
+security:
+  # Tests actifs uniquement sur périmètre explicitement autorisé, jamais en auto
+  allow_active_tests: false
+  authorized_scope: []
+  # Exécute les scanners externes installés localement (mode offline-safe)
+  use_external_scanners: true
+  scanner_timeout: 30
+  # Exclut les signatures du scanner, les fixtures de tests et le dossier CI
+  exclude_paths:
+    - "tests/"
+    - "cerbere/llm.py"
+    - ".github/"
+    - "templates/"
+
+dashboard:
+  host: "127.0.0.1"
+  port: 8787

@@ -1,0 +1,49 @@
+# CERBÈRE
+
+Pipeline DevSecOps en boucle, piloté par agents IA spécialisés.
+
+> « Trois têtes, une seule porte : construire, remettre en question, sécuriser. »
+
+Cahier des charges : `../cerbere/Cahier_des_Charges_CERBERE.pdf`.
+
+## Démarrage rapide
+
+```bash
+cd cerbere-pipeline
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+
+cerbere init
+cerbere new-run "Ajouter un endpoint /health avec test"
+cerbere branch                           # crée agent/<run_id>
+cerbere run --until-gate                 # plan -> dev -> test -> critic -> review -> sast -> sca -> triage -> gate
+cerbere status                           # état courant
+cerbere gate                             # GO / NO-GO
+cerbere pr-draft                         # génère runs/<id>/pr_body.md
+cerbere dashboard                        # tableau de bord web lecture seule (127.0.0.1:8787)
+./scripts/tmux_session.sh                # salle de contrôle tmux (6 volets)
+```
+
+Tests : `pytest`
+
+## Boucle de remédiation vérifiée
+
+```
+plan -> dev -> test -> critic -> review -> sast(SARIF 2.1.0) / sca(CycloneDX 1.5) -> triage -> gate
+                                                                                                 |
+                                                      objection / finding / zone sensible -> blocked
+                                                                          patch -> verify (re-test + re-scan) -> GO
+```
+
+Un finding passé en `patched` reste **bloquant** tant que `cerbere verify` n'a pas réellement re-exécuté les tests et re-scanné le workspace pour confirmer sa disparition.
+
+## Configuration LLM & Sécurité
+
+`config/cerbere.yaml` :
+- `provider: offline` (défaut, zéro appel réseau, artefacts déterministes)
+- `provider: local` (Ollama sur `http://localhost:11434`)
+- `provider: api` (endpoint OpenAI-compatible, token via `CERBERE_LLM_TOKEN`)
+
+Les secrets sont masqués avant tout appel externe et dans les rapports SARIF (`cerbere/llm.py`). Les scanners externes (`gitleaks`, `syft`, `trivy`) sont utilisés en mode offline-safe lorsqu'ils sont installés (`cerbere scanners`).
+
+Les tests actifs (`dast`, `pentest`) ne sont **jamais** exécutés automatiquement : `cerbere scope-check <target>` vérifie `allow_active_tests`, `authorized_scope` et l'approbation humaine.

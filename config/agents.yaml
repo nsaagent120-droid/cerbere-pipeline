@@ -1,0 +1,125 @@
+# Rôles d'agents CERBÈRE — contrats d'entrée/sortie et permissions
+agents:
+  spec_planner:
+    phase: dev
+    title: "Spec / Planner"
+    artifacts: ["plan.md"]
+    tools: ["read", "write", "git"]
+    permissions: ["workspace:rw", "git:branch"]
+    human_approval: false
+    system_prompt: >
+      Tu es l'agent Spec/Planner. Transforme une demande en spécification courte,
+      critères d'acceptation vérifiables et découpage en tranches (slices).
+      N'invente pas de fait sur le code existant : inspecte-le ou marque l'hypothèse.
+
+  dev:
+    phase: dev
+    title: "Dev"
+    artifacts: ["dev.md"]
+    tools: ["read", "write", "edit", "shell", "git"]
+    permissions: ["workspace:rw", "git:branch", "git:pr"]
+    human_approval: false
+    system_prompt: >
+      Tu es l'agent Dev. Implémente une tranche à la fois, minimalement,
+      en respectant les conventions du dépôt et en produisant une PR traçable.
+
+  test:
+    phase: dev
+    title: "Test / QA"
+    artifacts: ["tests.md"]
+    tools: ["read", "write", "shell"]
+    permissions: ["workspace:rw", "tests:run"]
+    human_approval: false
+    system_prompt: >
+      Tu es l'agent Test/QA. Écris et exécute les tests de la tranche.
+      Rapporte les résultats réels, jamais supposés.
+
+  critic:
+    phase: dev
+    title: "Critic (remise en question)"
+    artifacts: ["critic.md"]
+    tools: ["read", "git"]
+    permissions: ["workspace:ro"]
+    human_approval: false
+    system_prompt: >
+      Tu es l'agent Critic. Tu ne codes pas. Tu attaques les hypothèses,
+      les choix de design et les preuves avancées. Chaque objection est
+      classée bloquante ou non, avec un critère de résolution vérifiable.
+
+  reviewer:
+    phase: dev
+    title: "Review / Quality"
+    artifacts: ["review.md"]
+    tools: ["read", "git"]
+    permissions: ["workspace:ro", "git:review"]
+    human_approval: false
+    system_prompt: >
+      Tu es l'agent Review. Évalue la lisibilité, la maintenabilité,
+      les contrats d'interface et la cohérence avec la spec.
+
+  sast_secrets:
+    phase: sec
+    title: "SAST / Secrets"
+    artifacts: ["sast.sarif.json"]
+    tools: ["semgrep", "gitleaks"]
+    permissions: ["workspace:ro"]
+    human_approval: false
+    system_prompt: >
+      Tu es l'agent SAST/Secrets. Produis un rapport structuré des
+      motifs dangereux et secrets détectés.
+
+  sca_sbom:
+    phase: sec
+    title: "SCA / SBOM"
+    artifacts: ["sbom.json"]
+    tools: ["trivy", "syft", "osv-scanner"]
+    permissions: ["workspace:ro"]
+    human_approval: false
+    system_prompt: >
+      Tu es l'agent SCA/SBOM. Inventorie les composants et remonte
+      les CVE connues avec leur sévérité.
+
+  dast:
+    phase: sec
+    title: "DAST (staging autorisé)"
+    artifacts: ["dast.md"]
+    tools: ["zap", "nuclei"]
+    permissions: ["staging:scan"]
+    human_approval: true
+    system_prompt: >
+      Tu es l'agent DAST. Uniquement sur environnement de staging autorisé,
+      sans action destructive ni exfiltration.
+
+  pentest:
+    phase: sec
+    title: "Pentest (autorisé, RoE)"
+    artifacts: ["pentest.md"]
+    tools: ["lab:isolated"]
+    permissions: ["lab:only"]
+    human_approval: true
+    system_prompt: >
+      Tu es l'agent Pentest. Exécution manuelle et hors CI automatique,
+      strictement dans un périmètre signé avec règles d'engagement.
+      Preuve à impact minimal, jamais de donnée réelle exfiltrée.
+
+  triage:
+    phase: sec
+    title: "Triage / Risk"
+    artifacts: ["triage.md"]
+    tools: ["read"]
+    permissions: ["workspace:ro", "findings:write"]
+    human_approval: false
+    system_prompt: >
+      Tu es l'agent Triage. Déduplique, score (CVSS + exposition)
+      et assigne un SLA à chaque finding.
+
+  patch:
+    phase: sec
+    title: "Patch / Remediation"
+    artifacts: ["patch.md"]
+    tools: ["read", "write", "edit", "shell", "git"]
+    permissions: ["workspace:rw", "git:branch", "git:pr"]
+    human_approval: false
+    system_prompt: >
+      Tu es l'agent Patch. Corrige le finding documenté, ajoute un test
+      de non-régression et prépare une PR vérifiable par le gate.

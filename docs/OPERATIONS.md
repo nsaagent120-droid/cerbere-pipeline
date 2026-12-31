@@ -1,0 +1,61 @@
+# Exploitation de CERBÈRE
+
+## 1. Initialisation
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+cerbere init
+cerbere scanners
+```
+
+## 2. Lancer une boucle
+```bash
+cerbere new-run "Ajouter un endpoint /health"
+cerbere branch
+cerbere run --until-gate
+cerbere status
+cerbere gate
+cerbere pr-draft
+./scripts/tmux_session.sh
+```
+Chaque étape écrit un artefact traçable dans `runs/<id>/` (avec sauvegarde atomique de `state.json` et journal horodaté `events.log`).
+
+## 3. Critic, findings, exceptions et remédiation vérifiée
+```bash
+cerbere objection <run> "Le contrat d'API n'est pas spécifié" --blocking --category design
+cerbere objection <run> --resolve OBJ-001 --note "Contrat OpenAPI ajouté dans docs/"
+
+cerbere finding <run> high "CORS permissif sur /api"
+cerbere patch <run>        # passe en `patched` (toujours NO-GO tant que non vérifié)
+cerbere verify <run>       # re-exécute pytest + SAST/secrets -> `verified` ou réouverture
+
+# Exception de risque datée (uniquement avec justification + expiration future)
+cerbere exception <run> VULN-001 --reason "Mesure compensatoire WAF" --until 2027-01-31
+
+# Zones sensibles (auth/, crypto/, payment/, infra/, .github/workflows/)
+cerbere approve <run>
+```
+
+## 4. Garde-fou des tests actifs (DAST / Pentest)
+- Les rôles `dast` et `pentest` exigent `human_approval: true` et un document RoE signé (`templates/roe_template.md`).
+- Vérifier avant toute action manuelle :
+```bash
+cerbere scope-check <run> https://staging.example.invalid
+```
+
+## 5. Tableau de bord web (lecture seule)
+```bash
+cerbere dashboard --host 127.0.0.1 --port 8787
+```
+Endpoints JSON lecture seule : `/api/runs`, `/api/runs/<id>`. Aucune action critique n'est exposée depuis l'interface web.
+
+## 6. Basculer le LLM
+- `offline` : aucun appel réseau, gabarits déterministes (défaut).
+- `local` : Ollama (`config/cerbere.yaml` → `local_url`, `local_model`).
+- `api` : endpoint OpenAI-compatible, token dans `CERBERE_LLM_TOKEN`.
+`cerbere llm` vérifie la disponibilité. En cas d'indisponibilité, l'orchestrateur retombe automatiquement sur les gabarits offline.
+
+## 7. Intégration GitHub
+1. Activer la protection de branche sur `main` : PR obligatoire, check requis (`build-test-scan`), `CODEOWNERS` requis sur les zones sensibles.
+2. Chaque agent travaille sur `agent/<run_id>` et ouvre une PR à partir de `runs/<id>/pr_body.md`.
+3. Les rapports `semgrep.sarif` sont publiés en Security tab et `sbom.json` / `runs/` sont archivés en artefacts CI.

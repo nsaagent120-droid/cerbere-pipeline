@@ -1,0 +1,27 @@
+name: Vulnérabilité / Finding sécurité
+description: Déclenche la boucle de triage et de remédiation CERBÈRE
+title: "[SEC] "
+labels: ["security", "triage"]
+body:
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Sévérité
+      options: [critical, high, medium, low]
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Description et impact
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction / preuve à impact minimal
+      description: Sur périmètre autorisé uniquement, sans exfiltration de données réelles.
+  - type: textarea
+    id: remediation
+    attributes:
+      label: Correction proposée et test de non-régression

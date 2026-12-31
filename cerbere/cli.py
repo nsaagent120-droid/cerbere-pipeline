@@ -1,0 +1,377 @@
+"""Interface CLI de CERBÈRE."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import dashboard, git_ops, llm, orchestrator, scanners
+from .config import load_agents, load_config, root_dir
+from .gates import evaluate
+from .state import Run, list_runs
+
+
+def _resolve_run(root: Path, run_id: str | None) -> Run:
+    return Run.load(root, run_id) if run_id else Run.latest(root)
+
+
+def _print_gate(gate: dict) -> None:
+    print(f"Décision : {gate['decision']}")
+    for b in gate.get("blockers", []):
+        print(f"  BLOCKER : {b}")
+    for w in gate.get("warnings", []):
+        print(f"  WARN    : {w}")
+
+
+def cmd_init(args, root: Path) -> int:
+    for sub in ("runs", "config", "scripts", "docs", "templates", ".github/workflows", ".github/ISSUE_TEMPLATE"):
+        (root / sub).mkdir(parents=True, exist_ok=True)
+    print(f"CERBÈRE initialisé dans {root}")
+    info = llm.provider_info(load_config(root))
+    print(f"Backend LLM : {info['provider']} ({info['model']})")
+    return 0
+
+
+def cmd_new_run(args, root: Path) -> int:
+    run = Run.create(root, args.task)
+    print(f"Run créé : {run.run_id}")
+    print(f"Dossier  : {run.directory}")
+    return 0
+
+
+def cmd_list(args, root: Path) -> int:
+    runs = list_runs(root)
+    if args.json:
+        print(json.dumps(runs, ensure_ascii=False, indent=2))
+        return 0
+    if not runs:
+        print("Aucun run enregistré.")
+        return 0
+    for r in runs:
+        print(f"{r['id']}  [{r.get('status', '?'):7s}]  {r.get('stage', '?'):12s}  {r.get('task', '')}")
+    return 0
+
+
+def cmd_status(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    d = run.data
+    if args.json:
+        print(json.dumps(d, ensure_ascii=False, indent=2))
+        return 0
+    print(f"Run       : {d['id']}")
+    print(f"Tâche     : {d['task']}")
+    print(f"Statut    : {d['status']} | étape : {d['stage']} | curseur : {d['cursor']}/{len(orchestrator.PIPELINE)}")
+    print(f"Tests     : {d.get('tests_passed')}")
+    print(
+        f"Objections: {sum(1 for o in d['objections'] if not o['resolved'])} ouvertes "
+        f"({sum(1 for o in d['objections'] if o['blocking'] and not o['resolved'])} bloquantes)"
+    )
+    open_f = sum(1 for f in d["findings"] if f["status"] == "open")
+    patched_f = sum(1 for f in d["findings"] if f["status"] == "patched")
+    verified_f = sum(1 for f in d["findings"] if f["status"] == "verified")
+    print(f"Findings  : {open_f} ouverts, {patched_f} patchés (non vérifiés), {verified_f} vérifiés")
+    if d.get("git_branch"):
+        print(f"Git       : {d['git_branch']} ({d.get('git_commit') or 'sans commit'})")
+    if d.get("agents"):
+        print("Agents    :")
+        for role, info in d["agents"].items():
+            print(f"  - {role:14s} {info['artifact']}")
+    if d.get("sensitive_paths"):
+        print(f"Zones sensibles : {', '.join(d['sensitive_paths'])} (approbation humaine : {d.get('human_approved')})")
+    return 0
+
+
+def cmd_run(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    result = orchestrator.step(root, run.run_id) if not args.until_gate else orchestrator.run_to_gate(root, run.run_id)
+    print(f"Étape : {result['run']['stage']} | décision : {result['decision']}")
+    if result.get("next"):
+        print(f"Suivant : {result['next']}")
+    for b in result.get("blockers", []):
+        print(f"  BLOCKER : {b}")
+    for w in result.get("warnings", []):
+        print(f"  WARN    : {w}")
+    return 0 if result["decision"] != "NO-GO" else 2
+
+
+def cmd_gate(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    gate = evaluate(run, load_config(root))
+    if args.json:
+        print(json.dumps(gate, ensure_ascii=False, indent=2))
+    else:
+        _print_gate(gate)
+    return 0 if gate["decision"] == "GO" else 2
+
+
+def cmd_resume(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    result = orchestrator.resume(root, run.run_id)
+    _print_gate(result)
+    return 0 if result["decision"] == "GO" else 2
+
+
+def cmd_objection(args, root: Path) -> int:
+    run_id = args.run
+    text = args.text
+    # Permet `cerbere objection --resolve OBJ-001` sans préciser le run
+    if args.resolve and run_id and text is None:
+        try:
+            Run.load(root, run_id)
+        except FileNotFoundError:
+            run_id = None
+    run = _resolve_run(root, run_id)
+    if args.resolve:
+        ok = run.resolve_objection(args.resolve, note=args.note or "")
+        print("Objection résolue" if ok else f"Objection introuvable : {args.resolve}")
+        return 0 if ok else 1
+    if not text:
+        print("Erreur : texte de l'objection requis (ou utiliser --resolve OBJ-XXX).", file=sys.stderr)
+        return 1
+    obj = run.add_objection(
+        text,
+        source=args.source,
+        blocking=args.blocking,
+        category=args.category,
+        criteria=args.criteria,
+    )
+    print(f"{obj['id']} enregistrée ({'bloquante' if obj['blocking'] else 'info'})")
+    return 0
+
+
+def cmd_finding(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    f = run.add_finding(args.severity, args.text, source=args.source)
+    print(f"{f['id']} enregistré [{f['severity']}]")
+    return 0
+
+
+def cmd_exception(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    try:
+        f = run.record_exception(args.finding_id, args.reason, args.until, approved_by=args.by)
+    except (ValueError, KeyError) as exc:
+        print(f"Erreur : {exc}", file=sys.stderr)
+        return 1
+    print(f"Exception enregistrée sur {f['id']} jusqu'au {args.until}.")
+    return 0
+
+
+def cmd_patch(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    result = orchestrator.patch(root, run.run_id)
+    print("Patch préparé.")
+    _print_gate(result)
+    return 0 if result["decision"] == "GO" else 2
+
+
+def cmd_verify(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    result = orchestrator.verify(root, run.run_id)
+    print("Vérification exécutée.")
+    _print_gate(result)
+    return 0 if result["decision"] == "GO" else 2
+
+
+def cmd_approve(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    run.data["human_approved"] = True
+    run.log("approbation humaine enregistrée", "humain")
+    run.save()
+    print("Approbation humaine enregistrée.")
+    return 0
+
+
+def cmd_branch(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    res = git_ops.create_agent_branch(root, run.run_id, load_config(root))
+    if not res.get("ok"):
+        print(f"Erreur Git : {res.get('error')}", file=sys.stderr)
+        return 1
+    run.data["git_branch"] = res["branch"]
+    run.log(f"branche Git prête : {res['branch']}", "git")
+    run.save()
+    action = "créée" if res.get("created") else "reprise"
+    print(f"Branche {action} : {res['branch']}")
+    return 0
+
+
+def cmd_pr_draft(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    res = orchestrator.generate_pr_draft(root, run.run_id)
+    print(f"Brouillon de PR écrit : {res['path']} (gate: {res['gate']['decision']})")
+    return 0
+
+
+def cmd_scope_check(args, root: Path) -> int:
+    run = _resolve_run(root, args.run)
+    res = orchestrator.check_active_test_scope(run, args.target, load_config(root))
+    print(f"Cible : {res['target']} | autorisée : {'OUI' if res['authorized'] else 'NON'}")
+    for r in res["reasons"]:
+        print(f"  - {r}")
+    return 0 if res["authorized"] else 2
+
+
+def cmd_scanners(args, root: Path) -> int:
+    found = scanners.available_scanners()
+    if args.json:
+        print(json.dumps(found, ensure_ascii=False, indent=2))
+        return 0
+    for tool, path in found.items():
+        status = path if path else "non installé"
+        print(f"{tool:14s} : {status}")
+    return 0
+
+
+def cmd_agents(args, root: Path) -> int:
+    for name, spec in load_agents(root).items():
+        print(f"{name:14s} [{spec['phase']:3s}] {spec['title']}")
+        print(f"  outils   : {', '.join(spec['tools'])}")
+        print(f"  artefacts: {', '.join(spec['artifacts'])}")
+        print(f"  approbation humaine : {'oui' if spec['human_approval'] else 'non'}")
+    return 0
+
+
+def cmd_llm(args, root: Path) -> int:
+    info = llm.provider_info(load_config(root))
+    print(f"Provider : {info['provider']} ({info['model']})")
+    print(f"Backend utilisable : {info['available']}")
+    return 0
+
+
+def cmd_dashboard(args, root: Path) -> int:
+    cfg = load_config(root).get("dashboard", {})
+    host = args.host or cfg.get("host", "127.0.0.1")
+    port = args.port or int(cfg.get("port", 8787))
+    dashboard.serve(root, host=host, port=port)
+    return 0
+
+
+def cmd_tmux(args, root: Path) -> int:
+    print(f"./scripts/tmux_session.sh {args.run or ''}".strip())
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="cerbere", description="CERBÈRE — pipeline DevSecOps en boucle")
+    p.add_argument("--root", default=None, help="racine du projet (défaut : dossier du paquet)")
+    sub = p.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("init", help="initialise l'espace de travail")
+
+    n = sub.add_parser("new-run", help="démarre un nouveau run")
+    n.add_argument("task", help="description de la tâche")
+
+    ls = sub.add_parser("list", help="liste les runs")
+    ls.add_argument("--json", action="store_true")
+
+    s = sub.add_parser("status", help="affiche l'état d'un run")
+    s.add_argument("run", nargs="?")
+    s.add_argument("--json", action="store_true")
+
+    r = sub.add_parser("run", help="avance la boucle")
+    r.add_argument("run", nargs="?")
+    r.add_argument("--until-gate", action="store_true", help="enchaîne jusqu'au gate")
+
+    g = sub.add_parser("gate", help="évalue le gate go/no-go")
+    g.add_argument("run", nargs="?")
+    g.add_argument("--json", action="store_true")
+
+    rs = sub.add_parser("resume", help="réévalue le gate et met à jour le statut")
+    rs.add_argument("run", nargs="?")
+
+    o = sub.add_parser("objection", help="ajoute ou résout une objection")
+    o.add_argument("run", nargs="?")
+    o.add_argument("text", nargs="?")
+    o.add_argument("--blocking", action="store_true")
+    o.add_argument("--source", default="humain")
+    o.add_argument("--category", default="general")
+    o.add_argument("--criteria", default="")
+    o.add_argument("--resolve", metavar="OBJ-ID")
+    o.add_argument("--note", default="")
+
+    f = sub.add_parser("finding", help="enregistre une vulnérabilité")
+    f.add_argument("run", nargs="?")
+    f.add_argument("severity", choices=["critical", "high", "medium", "low"])
+    f.add_argument("text")
+    f.add_argument("--source", default="humain")
+
+    ex = sub.add_parser("exception", help="enregistre une exception de risque datée")
+    ex.add_argument("run", nargs="?")
+    ex.add_argument("finding_id")
+    ex.add_argument("--reason", required=True)
+    ex.add_argument("--until", required=True, help="date d'expiration YYYY-MM-DD")
+    ex.add_argument("--by", default="humain")
+
+    pa = sub.add_parser("patch", help="prépare le correctif (vérification requise ensuite)")
+    pa.add_argument("run", nargs="?")
+
+    v = sub.add_parser("verify", help="re-exécute tests et scans pour vérifier les correctifs")
+    v.add_argument("run", nargs="?")
+
+    ap = sub.add_parser("approve", help="enregistre l'approbation humaine (zones sensibles / tests actifs)")
+    ap.add_argument("run", nargs="?")
+
+    br = sub.add_parser("branch", help="crée une branche Git dédiée agent/<run_id>")
+    br.add_argument("run", nargs="?")
+
+    pr = sub.add_parser("pr-draft", help="génère runs/<id>/pr_body.md avec preuves")
+    pr.add_argument("run", nargs="?")
+
+    sc_chk = sub.add_parser("scope-check", help="vérifie si une cible DAST/pentest est autorisée")
+    sc_chk.add_argument("run", nargs="?")
+    sc_chk.add_argument("target")
+
+    sc = sub.add_parser("scanners", help="liste les scanners externes disponibles")
+    sc.add_argument("--json", action="store_true")
+
+    sub.add_parser("agents", help="liste les rôles et permissions")
+    sub.add_parser("llm", help="affiche le backend LLM configuré")
+
+    db = sub.add_parser("dashboard", help="lance le tableau de bord web lecture seule")
+    db.add_argument("--host", default=None)
+    db.add_argument("--port", type=int, default=None)
+
+    t = sub.add_parser("tmux", help="rappelle la commande de session tmux")
+    t.add_argument("run", nargs="?")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    root = Path(args.root).resolve() if args.root else root_dir()
+    dispatch = {
+        "init": cmd_init,
+        "new-run": cmd_new_run,
+        "list": cmd_list,
+        "status": cmd_status,
+        "run": cmd_run,
+        "gate": cmd_gate,
+        "resume": cmd_resume,
+        "objection": cmd_objection,
+        "finding": cmd_finding,
+        "exception": cmd_exception,
+        "patch": cmd_patch,
+        "verify": cmd_verify,
+        "approve": cmd_approve,
+        "branch": cmd_branch,
+        "pr-draft": cmd_pr_draft,
+        "scope-check": cmd_scope_check,
+        "scanners": cmd_scanners,
+        "agents": cmd_agents,
+        "llm": cmd_llm,
+        "dashboard": cmd_dashboard,
+        "tmux": cmd_tmux,
+    }
+    try:
+        return dispatch[args.command](args, root)
+    except FileNotFoundError as exc:
+        print(f"Erreur : {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
