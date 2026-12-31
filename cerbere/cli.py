@@ -608,7 +608,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     arg_watch = arg_sub.add_parser("watch", help="tick de la veille (watch)")
     arg_watch.add_argument("--mission", default=None)
-    arg_watch.add_argument("--tick", action="store_true")
 
     arg_bridge = arg_sub.add_parser("bridge", help="transforme une mission avec synthèse en run CERBÈRE")
     arg_bridge.add_argument("mission_id")
