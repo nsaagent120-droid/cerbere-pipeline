@@ -467,6 +467,23 @@ def cmd_argus(args, root) -> int:
         for f in store.findings_for(args.mission_id):
             print(f"{f['id']} [{f['kind']}] {f['title']}")
 
+    if action == "github":
+        from .argus import github_connect
+
+        if args.gh_action == "list":
+            repos = github_connect.list_repos()
+            for r in repos:
+                print(r)
+            return 0
+        # import <slug>
+        slug = args.slug
+        store2 = store  # même store
+        result = github_connect.import_repo(store2, slug)
+        print(f"Repo : {result['repo']}")
+        for m in result["missions"]:
+            print(f"Mission créée : {m['mission_id']} (module {m['module']})")
+        return 0
+
     if action == "bridge":
         result = bridge.bridge_mission(store, args.mission_id)
         print(f"Run CERBÈRE créé : {result['run'].run_id}")
@@ -616,6 +633,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     arg_findings = arg_sub.add_parser("findings", help="liste les findings d'une mission")
     arg_findings.add_argument("mission_id")
+
+    arg_github = arg_sub.add_parser("github", help="ARGUS - connecteur GitHub (lister/import)")
+    gh_sub = arg_github.add_subparsers(dest="gh_action", required=True)
+
+    gh_l = gh_sub.add_parser("list", help="liste les repos du compte")
+    gi = gh_sub.add_parser("import", help="importe un repo (owner/repo) : crée des missions par module")
+    gi.add_argument("slug")
 
     sb = sub.add_parser("sandbox", help="gère l'isolation conteneurisée des agents (podman/docker)")
     sb_sub = sb.add_subparsers(dest="sandbox_action", required=True)

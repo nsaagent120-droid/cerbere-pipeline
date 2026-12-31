@@ -11,4 +11,4 @@ runs/
 *.secret
 *.sarif
 sbom.json
-argus/
+/argus/

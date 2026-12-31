@@ -139,3 +139,44 @@ def test_execute_mission_auto_bridge_crea_run(root):
 
     run = Run.load(root, run_id)
     assert (run.directory / "argus_synthesis.md").exists()
+
+
+def test_github_connect_extract_modules():
+    from cerbere.argus.github_connect import extract_modules
+
+    paths = [
+        "README.md",
+        "src/main.py",
+        "src/util.py",
+        "pyproject.toml",
+        "tests/test_a.py",
+        "docs/guide.md",
+    ]
+    mods = extract_modules(paths)
+    assert any(m["path"] == "src" for m in mods)
+    assert any(m["path"] == "tests" for m in mods)
+    assert any(m["path"] == "docs" for m in mods)
+    assert not any(m["path"] in {"README.md"} for m in mods)
+
+
+def test_github_connect_import_repo_creates_missions(monkeypatch, tmp_path):
+    _setup(tmp_path)
+    from cerbere.argus import github_connect
+    from cerbere.argus.store import ArgusStore
+
+    sample_paths = [
+        "src/main.py",
+        "src/util.py",
+        "pyproject.toml",
+        "README.md",
+        "docs/guide.md",
+    ]
+    monkeypatch.setattr(github_connect, "repo_files", lambda slug: sample_paths)
+
+    store = ArgusStore(tmp_path)
+    result = github_connect.import_repo(store, "owner/repo")
+    assert len(result["missions"]) >= 1
+    for m in result["missions"]:
+        assert m["mission_id"]
+        # la mission doit exister
+        assert store.load_mission(m["mission_id"]) is not None
