@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from . import audit, dashboard, git_ops, llm, orchestrator, patcher, release, sandbox, scanners
+from .argus.store import ArgusStore
 from .config import load_agents, load_config, root_dir
 from .gates import evaluate
 from .state import Run, list_runs
@@ -399,6 +400,80 @@ def cmd_sandbox(args, root: Path) -> int:
     return 1
 
 
+def cmd_argus(args, root) -> int:
+    """Commandes de la couche ARGUS."""
+    from .argus import engine, bridge
+    from .argus.store import ArgusStore
+
+    store = ArgusStore(root)
+
+    action = args.argus_action
+
+    if action == "tabs":
+        missions = store.list_missions()
+        if args.json:
+            print(json.dumps(missions, ensure_ascii=False, indent=2))
+            return 0
+        for m in missions:
+            print(f"{m['id']}  [{m['status']:7s}]  [{m['kind']}]  {m['question']}")
+        return 0
+
+    if action == "open":
+        mission = store.create_mission(args.question, project_id=args.project, kind="deep" if args.deep else "research")
+        print(f"Mission créée : {mission['id']}")
+        return 0
+
+    if action == "status":
+        mission = store.load_mission(args.mission_id)
+        print(f"Mission : {mission['id']}")
+        print(f"Question : {mission['question']}")
+        print(f"Projet   : {mission.get('project_id')}")
+        print(f"Statut   : {mission['status']}")
+        items = store.items_for(args.mission_id)
+        print(f"Sources  : {len(items)}")
+        print(f"Findings : {len(store.findings_for(args.mission_id))}")
+        synth = store.read_synthesis(args.mission_id)
+        print(f"Synthèse : {'oui' if synth != '_(synthèse non générée)_' else 'non'}")
+        return 0
+
+    if action == "step":
+        result = engine.execute_mission(store, args.mission_id)
+        print(f"Statut : {result['status']}")
+        print(f"Mission : {result['mission']['id']}")
+        return 0
+
+    if action == "watch":
+        from .argus.engine import watch_tick
+
+        if args.tick:
+            ids = [m["id"] for m in store.list_missions() if m["kind"] == "watch"]
+            if not ids:
+                print("Aucune mission watch. Créez-en une avec --deep? (non; use open puis edit mission.json)")
+                return 0
+            for mid in ids:
+                info = watch_tick(store, mid)
+                print(f"{mid}: ajoutés={info['added']} total={info['total']}")
+        return 0
+
+    if action == "findings":
+        for f in store.findings_for(args.mission_id):
+            print(f"{f['id']} [{f['kind']}] {f['title']}")
+
+    if action == "bridge":
+        result = bridge.bridge_mission(store, args.mission_id)
+        print(f"Run CERBÈRE créé : {result['run'].run_id}")
+        print(f"Mission : {args.mission_id}")
+        return 0
+
+    if action == "tui":
+        import subprocess, sys
+
+        cmd = [sys.executable, "-c", "from cerbere.argus.tui import ArgusApp; ArgusApp().run()"]
+        return subprocess.call(cmd)
+
+    return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="cerbere", description="CERBÈRE — pipeline DevSecOps en boucle")
     p.add_argument("--root", default=None, help="racine du projet (défaut : dossier du paquet)")
@@ -503,6 +578,36 @@ def build_parser() -> argparse.ArgumentParser:
     t = sub.add_parser("tmux", help="rappelle la commande de session tmux")
     t.add_argument("run", nargs="?")
 
+    arg = sub.add_parser("argus", help="ARGUS — veille et recherche R&D (onglets)")
+    arg_sub = arg.add_subparsers(dest="argus_action", required=True)
+
+    arg_tui = arg_sub.add_parser("tui", help="lance le HUD Textual interactif (ex: dans tmux)")
+    arg_tui.add_argument("--root", default=None)
+
+    arg_tabs = arg_sub.add_parser("tabs", help="liste les onglets/missions")
+    arg_tabs.add_argument("--json", action="store_true")
+
+    arg_open = arg_sub.add_parser("open", help="ouvre une nouvelle mission")
+    arg_open.add_argument("question")
+    arg_open.add_argument("--project", default="default")
+    arg_open.add_argument("--deep", action="store_true")
+
+    arg_status = arg_sub.add_parser("status", help="affiche un onglet")
+    arg_status.add_argument("mission_id")
+
+    arg_step = arg_sub.add_parser("step", help="exécute une étape de la mission")
+    arg_step.add_argument("mission_id")
+
+    arg_watch = arg_sub.add_parser("watch", help="tick de la veille (watch)")
+    arg_watch.add_argument("--mission", default=None)
+    arg_watch.add_argument("--tick", action="store_true")
+
+    arg_bridge = arg_sub.add_parser("bridge", help="transforme une mission avec synthèse en run CERBÈRE")
+    arg_bridge.add_argument("mission_id")
+
+    arg_findings = arg_sub.add_parser("findings", help="liste les findings d'une mission")
+    arg_findings.add_argument("mission_id")
+
     sb = sub.add_parser("sandbox", help="gère l'isolation conteneurisée des agents (podman/docker)")
     sb_sub = sb.add_subparsers(dest="sandbox_action", required=True)
 
@@ -561,6 +666,7 @@ def main(argv: list[str] | None = None) -> int:
         "dashboard": cmd_dashboard,
         "tmux": cmd_tmux,
         "sandbox": cmd_sandbox,
+        "argus": cmd_argus,
     }
     try:
         return dispatch[args.command](args, root)

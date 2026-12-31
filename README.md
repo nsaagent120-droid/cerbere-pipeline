@@ -55,3 +55,26 @@ Un finding passé en `patched` reste **bloquant** tant que `cerbere verify` n'a 
 Les secrets sont masqués avant tout appel externe et dans les rapports SARIF (`cerbere/llm.py`). Les scanners externes (`gitleaks`, `syft`, `trivy`) sont utilisés en mode offline-safe lorsqu'ils sont installés (`cerbere scanners`).
 
 Les tests actifs (`dast`, `pentest`) ne sont **jamais** exécutés automatiquement : `cerbere scope-check <target>` vérifie `allow_active_tests`, `authorized_scope` et l'approbation humaine.
+
+## ARGUS — veille et recherche R&D (onglets)
+
+Couche de veille/recherche pilotée par agents IA, intégrée au projet CERBÈRE.
+
+```bash
+# Lister les onglets (missions)
+python -m cerbere argus tabs
+
+# Ouvrir une mission
+python -m cerbere argus open "Qu'est-ce que le carver pour données perdues?"
+
+# Exécuter une étape
+python -m cerbere argus step <mission_id>
+
+# HUD interactif (Textual, style "nav" à onglets) dans tmux
+./scripts/argus_tmux.sh
+
+# Bridge : transforme une mission avec synthèse en run CERBÈRE
+python -m cerbere argus bridge <mission_id>
+```
+
+Détails : `docs/OPERATIONS.md` section « ARGUS ».

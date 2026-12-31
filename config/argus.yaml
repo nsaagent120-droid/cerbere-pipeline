@@ -1,0 +1,24 @@
+# Configuration ARGUS (veille / recherche R&D)
+project: cerbere
+version: "1.0"
+
+# Budgets globaux pour les missions research
+budget:
+  max_iterations: 3
+  max_sources: 12
+  max_query_refinements: 2
+
+# Projets suivis (registry simplifié ici, sinon config/projects.yaml)
+projects:
+  default:
+    id: default
+    domain: "cybersecurity R&D"
+    tags: [recovery, malware, reverse, binaire, embarqué]
+
+# Adapters de collecte actifs
+collectors:
+  osv: true
+  arxiv: true
+  github: true
+  nvd: false      # nécessite NVIDIA... non: nécessite clé NVD via env
+  fixture: true   # mode démo offline

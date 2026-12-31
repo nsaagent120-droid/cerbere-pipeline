@@ -1,0 +1,110 @@
+"""Tests de la couche ARGUS (mode offline/fixtures)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from cerbere.argus.config import root_dir
+from cerbere.argus.store import ArgusStore
+from cerbere.argus import engine
+
+
+@pytest.fixture()
+def root(tmp_path):
+    return tmp_path / "proj"
+
+
+def _setup(root):
+    from cerbere.argus.config import load_argus_config, load_project_registry
+    from pathlib import Path
+
+    base = root_dir()
+    for name in ("cerbere.yaml", "argus.yaml", "projects.yaml"):
+        src = base / "config" / name
+        dst = root / "config"
+        dst.mkdir(parents=True, exist_ok=True)
+        (dst / name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+    return root
+
+
+def test_store_crud_and_search(root):
+    _setup(root)
+    store = ArgusStore(root)
+    m = store.create_mission("Qu'est-ce que le carver pour données perdues?", project_id="default")
+    # ajoute deux items manuellement
+    store.add_item(m["id"], {
+        "id": "SRC-001", "kind": "paper", "title": "Defragmentation filesystem",
+        "url": "https://example.org/1", "source": "arxiv", "content": "fragmentation volumes perdus",
+        "relevance": 0.0,
+    })
+    store.add_item(m["id"], {
+        "id": "SRC-002", "kind": "advisory", "title": "CVE carver",
+        "url": "https://example.org/2", "source": "nvd", "content": "carve patterns",
+        "relevance": 0.0,
+    })
+    items = store.items_for(m["id"])
+    assert len(items) == 2
+    found = store.search("carver volumes")
+    assert len(found) >= 1
+
+
+def test_execute_mission_offline(root):
+    _setup(root)
+    store = ArgusStore(root)
+    m = store.create_mission("Qu'est-ce que le carver pour données perdues?", project_id="default")
+    result = engine.execute_mission(store, m["id"])
+    assert result["status"] == "done"
+    # la mission doit avoir des items (via fixture) et une synthèse
+    items = store.items_for(m["id"])
+    assert len(items) > 0, "doit indexer au moins un item (fixture adapter)"
+    assert (store.mission_dir(m["id"]) / "synthesis.md").exists()
+
+
+def test_bridge_creates_run(root):
+    _setup(root)
+    store = ArgusStore(root)
+    m = store.create_mission("Qu'est-ce que le carver pour données perdues?", project_id="default")
+    engine.execute_mission(store, m["id"])
+    from cerbere.argus.bridge import bridge_mission
+
+    result = bridge_mission(store, m["id"])
+    assert result["run"].run_id
+    assert (result["run"].directory / "argus_synthesis.md").exists()
+
+
+def test_watch_tick_uses_fixture(root):
+    _setup(root)
+    store = ArgusStore(root)
+    m = store.create_mission("veille recovery", project_id="default", kind="watch")
+    m["status"] = "open"
+    store.save_mission(m)
+    from cerbere.argus.engine import watch_tick
+
+    info = watch_tick(store, m["id"])
+    assert info["total"] >= 1
+    # deuxième tick ne doit rien ajouter (dédup)
+    info2 = watch_tick(store, m["id"])
+    assert info2["added"] == 0
+    # tous les items sont liés à la mission watch
+    assert len(store.items_for(m["id"])) >= 1
+
+
+def test_argus_tui_launches(tmp_path):
+    """Le HUD Textual s'instancie sans erreur avec les données de démo."""
+    _setup(tmp_path)
+    from cerbere.argus.tui import ArgusApp
+
+    store = ArgusStore(tmp_path)
+    store.create_mission("Qu'est-ce que le carver pour données perdues?", project_id="default")
+
+    async def run_test():
+        app = ArgusApp(root=tmp_path)
+        async with app.run_test() as pilot:
+            await pilot.pause()
+
+    import asyncio
+
+    asyncio.run(run_test())
+    assert True

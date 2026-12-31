@@ -128,3 +128,34 @@ npm init -y
 npm install --save-dev @modelcontextprotocol/server-filesystem @modelcontextprotocol/server-memory @modelcontextprotocol/server-sequential-thinking
 ls node_modules/.bin/mcp-server-*
 ```
+
+## 8. ARGUS — veille et recherche R&D (onglets)
+
+ARGUS est la couche de veille/recherche intégrée au projet CERBÈRE (même CLI, même config, même bridge vers les runs Cerberre).
+
+```bash
+# Lister les onglets (missions)
+python -m cerbere argus tabs
+
+# Ouvrir une mission (question + projet)
+python -m cerbere argus open "Qu'est-ce que le carver pour données perdues?"
+
+# Exécuter le moteur (planner -> collect -> screener -> analyst -> threat_model -> critic -> synthesizer)
+python -m cerbere argus step <mission_id>
+
+# HUD interactif (onglets type "nav", bindings Ctrl+T/Ctrl+W/Ctrl+Tab)
+./scripts/argus_tmux.sh
+
+# Bridge : une mission avec synthèse devient un run CERBÈRE
+python -m cerbere argus bridge <mission_id>
+```
+
+Composants (dossier `cerbere/argus/`) :
+- `store.py` : persistance des missions (onglets), index SQLite FTS5 (sources/indexées, déduplication).
+- `collectors.py` : adaptateurs (fixture, arxiv, osv) ; config `collectors:` dans `config/argus.yaml`.
+- `agents.py` : planner, screener, analyst, threat_model, critic, synthesizer (LLM réel si dispo, gabarits offline sinon).
+- `engine.py` : boucles `research` (bornée) et `watch` (tick).
+- `bridge.py` : transforme une synthèse en run CERBÈRE.
+- `tui.py` : HUD Textual (onglets missions).
+
+Légende des findings/items : `kind` = source|paper|advisory|vuln.

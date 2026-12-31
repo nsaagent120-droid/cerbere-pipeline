@@ -1,0 +1,13 @@
+# Registry des projets du labo (id -> contexte pour le screening)
+projects:
+  default:
+    id: default
+    domain: "cybersecurity R&D"
+    tags:
+      - recovery
+      - malware
+      - reverse
+      - binary
+      - embedded
+    stack: []
+    description: "Projet générique de recherche (exemples: recovery, malware, RE, binaire, embarqué)"
